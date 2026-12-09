@@ -133,6 +133,36 @@ async function runEdgeCases(opts = {}) {
       disabled: document.getElementById('user-input')?.disabled,
       readOnly: document.getElementById('user-input')?.readOnly,
       settingsOpen: document.getElementById('settings-modal')?.classList.contains('active'),
+      settingsConfirmOpen: document.getElementById('settings-confirm-modal')?.classList.contains('active'),
+      // Which overlays are up (a stuck one intercepts clicks on the page
+      // beneath it) and whether each tracked settings field still matches
+      // the snapshot openSettings() took — a mismatch explains a spurious
+      // "Discard changes?" confirm keeping Settings open.
+      activeOverlays: [...document.querySelectorAll('.modal-overlay.active')].map(o =>
+        o.id || `(dynamic: ${o.querySelector('.modal')?.textContent?.trim().replace(/\s+/g, ' ').slice(0, 60) || ''})`),
+      settingsFieldMatch: (() => {
+        const o = s.originalSettings || {};
+        return {
+          systemPrompt: els.systemPrompt?.value === o.systemPrompt,
+          modelId: els.modelSelect?.value === o.modelId,
+          autoScroll: els.autoScroll?.checked === o.autoScroll,
+          tokenRotation: els.tokenRotation?.checked === o.tokenRotation,
+          enableWebSearch: els.enableWebSearch?.checked === o.enableWebSearch,
+          theme: (s.config?.theme || 'dark') === o.theme,
+        };
+      })(),
+      overlayCount: document.querySelectorAll('.modal-overlay').length,
+      snippetEditor: (() => {
+        const labels = [...document.querySelectorAll('#snippet-label-input')];
+        if (!labels.length) return null;
+        return labels.map(label => ({
+          labelValue: label.value,
+          textValue: label.closest('.modal-overlay')?.querySelector('#snippet-text-input')?.value,
+          overlayActive: label.closest('.modal-overlay')?.classList.contains('active'),
+        }));
+      })(),
+      dbSnippets: (await (await import('./js/indexeddb-storage.js')).db.settings.get('prompt_snippets'))?.value ?? null,
+      snippetManagerText: document.getElementById('snippet-manager-list')?.textContent?.trim().slice(0, 80),
       toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent.trim()).slice(-3),
     });
   });
@@ -2165,15 +2195,41 @@ async function runEdgeCases(opts = {}) {
           window.switchSettingsTab('general');
         });
         await page.click('#add-snippet-btn');
+        // Wait for the editor's initial focus to settle before filling:
+        // delayed focus timers (animate-in / initial-focus) can otherwise
+        // fire between Playwright focusing the textarea and inserting
+        // text, sending the text into the label input instead — the save
+        // is then (correctly) rejected as empty-text and the editor modal
+        // stays open over the composer. See js/snippets.js.
+        await page.waitForFunction(() =>
+          document.activeElement?.id === 'snippet-label-input', null, { timeout: 10000 });
         await page.fill('#snippet-label-input', 'Explain like I\'m five');
         await page.fill('#snippet-text-input', 'Explain simply, with an everyday analogy.');
+        // Verify the fills landed in the right fields before saving, so a
+        // focus steal fails here with a clear signal instead of surfacing
+        // later as a click intercepted by the still-open editor.
+        await page.waitForFunction(() =>
+          document.getElementById('snippet-label-input')?.value === 'Explain like I\'m five'
+          && document.getElementById('snippet-text-input')?.value.includes('everyday analogy'),
+          null, { timeout: 10000 });
         await page.click('#snippet-save-btn');
         await page.waitForFunction(async () => {
           const { db } = await import('./js/indexeddb-storage.js');
           return ((await db.settings.get('prompt_snippets'))?.value || []).length === 1;
         }, null, { timeout: 10000 });
         check(true, 'snippet saved from settings');
+        // The DB write lands before the handler removes the editor modal;
+        // wait for the modal itself to be gone (it intercepts clicks on
+        // the composer until then), not just for the storage write.
+        await page.waitForFunction(() =>
+          !document.getElementById('snippet-save-btn'), null, { timeout: 10000 });
         await page.evaluate(async () => { window.closeSettings(); });
+        // Likewise, don't touch the composer until Settings is actually
+        // closed — a still-active settings/confirm overlay intercepts
+        // the snippets-button click for the full 30s timeout.
+        await page.waitForFunction(() =>
+          !document.getElementById('settings-modal')?.classList.contains('active'),
+          null, { timeout: 10000 });
         await page.focus('#user-input');
         await page.fill('#user-input', 'Say: ');
         await page.evaluate(() => {
@@ -2185,7 +2241,7 @@ async function runEdgeCases(opts = {}) {
         await page.waitForFunction(() =>
           document.getElementById('user-input').value.includes('everyday analogy'), null, { timeout: 10000 });
         check(true, 'snippet inserted at the cursor without sending');
-      });
+      }, pageDiag(page));
     } finally {
       await page.close();
     }

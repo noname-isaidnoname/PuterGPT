@@ -115,7 +115,14 @@ function openSnippetEditor(existing) {
         modal.remove();
         emit('toast:show', 'Snippet saved', 'success');
     };
-    setTimeout(() => labelInput.focus(), 60);
+    // Delayed initial focus must never steal focus back from inside the
+    // modal: under load this timer can fire seconds later, after the user
+    // has already tabbed/clicked into the textarea, and yanking focus to
+    // the label mid-typing sends their text to the wrong field. Mirror
+    // createModal's animate-in guard (only focus when focus is outside).
+    setTimeout(() => {
+        if (modal.isConnected && !modal.contains(document.activeElement)) labelInput.focus();
+    }, 60);
 }
 
 function openSnippetPicker() {
@@ -141,7 +148,13 @@ function openSnippetPicker() {
         };
         list.appendChild(item);
     }
-    setTimeout(() => modal.querySelector('.settings-close')?.focus(), 60);
+    // Same guarded delayed focus as the editor: don't steal focus from
+    // inside the picker if the user already interacted with it.
+    setTimeout(() => {
+        if (modal.isConnected && !modal.contains(document.activeElement)) {
+            modal.querySelector('.settings-close')?.focus();
+        }
+    }, 60);
 }
 
 export async function initializeSnippets() {
