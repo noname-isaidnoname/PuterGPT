@@ -15,7 +15,7 @@
 // Runs on Playwright only (lightpanda has no route interception).
 //
 // Usage: node tools/verify-edge-cases.js [--base-url URL] [--screenshot-dir DIR] [--only 11[,3,chat...]] [--list]
-//   --only selects a subset of the 14 scenarios by 1-based index, stable slug
+//   --only selects a subset of the scenarios by 1-based index, stable slug
 //   (see --list), or name substring; --list prints indices + slugs and exits
 //   (comma-separated, e.g. --only 11 or --only "generation flows,chat list"). Run it in
 //   loops with --only for tight iteration on one scenario instead of the whole suite.
