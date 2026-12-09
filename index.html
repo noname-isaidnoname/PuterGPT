@@ -432,9 +432,21 @@
                                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.75rem; white-space:nowrap;">
                                     <input type="checkbox" id="free-only-filter"> Free only
                                 </label>
+                                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.75rem; white-space:nowrap;" title="Only models that accept image input">
+                                    <input type="checkbox" id="vision-only-filter"> Vision
+                                </label>
+                                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.75rem; white-space:nowrap;" title="Only models with web search">
+                                    <input type="checkbox" id="search-only-filter"> Web search
+                                </label>
+                                <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.75rem; white-space:nowrap;" title="Only models flagged as reasoning models">
+                                    <input type="checkbox" id="reasoning-only-filter"> Reasoning
+                                </label>
                                 <input type="text" id="model-search" placeholder="Search models..." style="font-size:0.8rem; padding:4px;">
                             </div>
-                            <select id="model-select"></select>
+                            <div style="display:flex; gap:5px; align-items:center;">
+                                <select id="model-select" style="flex:1;"></select>
+                                <button class="btn" type="button" id="favorite-model-btn" aria-pressed="false" title="Add current model to favourites" style="padding:4px 8px;"><span class="material-icons-outlined" style="font-size:18px; vertical-align:middle;">star_border</span></button>
+                            </div>
                             <div id="model-cost-display" class="model-cost-display" style="margin-top: 5px; font-size: 0.8rem; color: var(--text-secondary);"></div>
                             <div id="context-budget-display" class="model-cost-display" style="margin-top: 2px; font-size: 0.8rem; color: var(--text-secondary);"></div>
                         </div>

@@ -5,6 +5,7 @@ import { normalizeGenerationParams } from './generation-params.js';
 import { createModal } from './modal-helper.js';
 import { emit } from './event-bus.js';
 import { effectiveSystemPrompt } from './chat-system-prompt.js';
+import { modelOrderRank } from './models.js';
 
 let openComparison = null;
 
@@ -48,7 +49,8 @@ export function openModelComparison() {
         output: element.querySelector('.compare-output'),
         run: null
     }));
-    const available = state.models.length ? state.models : [{ id: state.config.modelId, name: state.config.modelId }];
+    const available = (state.models.length ? [...state.models] : [{ id: state.config.modelId, name: state.config.modelId }])
+        .sort((a, b) => modelOrderRank(a.id) - modelOrderRank(b.id));
     for (const column of columns) {
         for (const model of available) {
             const option = document.createElement('option');

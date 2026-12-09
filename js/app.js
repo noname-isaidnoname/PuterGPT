@@ -1,6 +1,6 @@
 import { state, els } from './state.js';
 import { resizeInput, handleInputKey, sendMessage } from './chat.js';
-import { loadModels, filterModels, updateCostDisplay } from './models.js';
+import { loadModels, filterModels, updateCostDisplay, recordRecentModel, toggleFavoriteModel } from './models.js';
 import { loadSavedChats } from './storage.js';
 import { initializeTokenManagement } from './token-ui.js';
 import { migrateFromLocalStorage, db } from './indexeddb-storage.js';
@@ -154,13 +154,24 @@ function initializeEventListeners() {
     els.input.addEventListener('input', resizeInput);
     els.modelSearch.addEventListener('input', filterModels);
     els.freeOnlyFilter.addEventListener('change', filterModels);
+    for (const id of ['vision-only-filter', 'search-only-filter', 'reasoning-only-filter']) {
+        document.getElementById(id)?.addEventListener('change', filterModels);
+    }
+    document.getElementById('favorite-model-btn')?.addEventListener('click', async () => {
+        const picked = els.modelSelect?.value;
+        if (!picked) return;
+        await toggleFavoriteModel(picked);
+        filterModels();
+        if (els.modelSelect) els.modelSelect.value = picked;
+    });
 
     els.modelSelect.addEventListener('change', async (e) => {
         setState((state) => ({
             config: { ...state.config, modelId: e.target.value }
         }));
         await db.settings.put({ key: 'model', value: e.target.value });
-        updateCostDisplay();
+        await recordRecentModel(e.target.value);
+        filterModels();
     });
 
     els.systemPrompt.addEventListener('change', async (e) => {

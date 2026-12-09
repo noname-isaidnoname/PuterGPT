@@ -1837,6 +1837,63 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Model picker filters, favourites and recents', async () => {
+    const page = await newPage();
+    try {
+      await subtest('capability filters narrow by parsed flags; favourite pins first and persists', async () => {
+        await page.evaluate(async () => {
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, modelId: 'puter:openrouter/google/gemini-2.5-flash' } }));
+        });
+        const optionIds = () => page.evaluate(() =>
+          [...document.getElementById('model-select').options].map(o => o.value));
+        const setFilter = async (id, on) => page.evaluate(([id, on]) => {
+          const el = document.getElementById(id);
+          el.checked = on;
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }, [id, on]);
+        await setFilter('vision-only-filter', true);
+        let ids = await optionIds();
+        check(ids.includes('puter:anthropic/claude-sonnet-4.5')
+          && !ids.includes('puter:deepseek/deepseek-r1'), 'vision filter keeps vision models only');
+        await setFilter('vision-only-filter', false);
+        await setFilter('reasoning-only-filter', true);
+        ids = await optionIds();
+        check(ids.length === 1 && ids[0] === 'puter:openrouter/google/gemini-2.5-flash',
+          `reasoning filter uses the parsed flag, not the name suffix (got ${ids.join(',')})`);
+        await setFilter('reasoning-only-filter', false);
+        await setFilter('search-only-filter', true);
+        ids = await optionIds();
+        check(ids.includes('puter:openrouter/google/gemini-2.5-flash')
+          && !ids.includes('puter:anthropic/claude-sonnet-4.5'), 'web-search filter keeps search models');
+        await setFilter('search-only-filter', false);
+        const fav = await page.evaluate(async () => {
+          const { toggleFavoriteModel, filterModels, recordRecentModel, modelOrderRank } =
+            await import('./js/models.js');
+          await toggleFavoriteModel('puter:deepseek/deepseek-r1');
+          await recordRecentModel('puter:openai/gpt-4o');
+          filterModels();
+          const { db } = await import('./js/indexeddb-storage.js');
+          return {
+            first: document.getElementById('model-select').options[0]?.value,
+            second: document.getElementById('model-select').options[1]?.value,
+            favRank: modelOrderRank('puter:deepseek/deepseek-r1'),
+            recRank: modelOrderRank('puter:openai/gpt-4o'),
+            stored: (await db.settings.get('favorite_models'))?.value,
+            storedRecent: (await db.settings.get('recent_models'))?.value
+          };
+        });
+        check(fav.first === 'puter:deepseek/deepseek-r1', 'favourite model pins to the top');
+        check(fav.second === 'puter:openai/gpt-4o', 'recent model follows favourites');
+        check(JSON.stringify(fav.stored) === JSON.stringify(['puter:deepseek/deepseek-r1'])
+          && fav.storedRecent[0] === 'puter:openai/gpt-4o', 'favourites/recents persisted in settings');
+        check(fav.favRank < fav.recRank && fav.recRank < 1000, 'ordering ranks are consistent');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Per-chat system prompt override', async () => {
     const bodies = [];
     const page = await newPage(async route => {

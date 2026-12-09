@@ -30,10 +30,80 @@ export function populateSelectWithModels(selectEl, models) {
     });
 }
 
+// Shared filter predicate for every model picker (settings, theme
+// generator; compare only borrows the ordering). Capability flags come from
+// parseModelData — unknown/legacy records simply fail a capability filter.
+export function modelMatchesFilters(model, { query = '', freeOnly = false, visionOnly = false, searchOnly = false, reasoningOnly = false } = {}) {
+    if (!model) return false;
+    if (query) {
+        const q = query.toLowerCase();
+        if (!((model.name || '').toLowerCase().includes(q) || model.id.toLowerCase().includes(q))) return false;
+    }
+    if (freeOnly && !isFreeModel(model)) return false;
+    if (visionOnly && !model.supportsVision) return false;
+    if (searchOnly && !model.supportsSearch) return false;
+    if (reasoningOnly && model.supportsReasoning !== true) return false;
+    return true;
+}
+
+// Favourites/recents ordering: favourites first, then recents, then the
+// list's natural order. Ids not in the list are ignored.
+let favoriteModelIds = [];
+let recentModelIds = [];
+
+export function modelOrderRank(id) {
+    const fav = favoriteModelIds.indexOf(id);
+    if (fav !== -1) return fav;
+    const rec = recentModelIds.indexOf(id);
+    return rec === -1 ? 1000 : 100 + rec;
+}
+
+async function loadModelPreferences() {
+    try {
+        const [favs, recents] = await Promise.all([
+            db.settings.get('favorite_models'),
+            db.settings.get('recent_models')
+        ]);
+        favoriteModelIds = Array.isArray(favs?.value) ? favs.value.filter(v => typeof v === 'string') : [];
+        recentModelIds = Array.isArray(recents?.value) ? recents.value.filter(v => typeof v === 'string') : [];
+    } catch { /* ordering defaults to natural order */ }
+}
+
+export async function recordRecentModel(id) {
+    if (!id) return;
+    recentModelIds = [id, ...recentModelIds.filter(m => m !== id)].slice(0, 5);
+    try { await db.settings.put({ key: 'recent_models', value: recentModelIds }); } catch {}
+}
+
+export async function toggleFavoriteModel(id) {
+    if (!id) return favoriteModelIds;
+    favoriteModelIds = favoriteModelIds.includes(id)
+        ? favoriteModelIds.filter(m => m !== id)
+        : [...favoriteModelIds, id];
+    try { await db.settings.put({ key: 'favorite_models', value: favoriteModelIds }); } catch {}
+    return favoriteModelIds;
+}
+
+export function isFavoriteModel(id) {
+    return favoriteModelIds.includes(id);
+}
+
+function syncFavoriteButton() {
+    const btn = document.getElementById('favorite-model-btn');
+    if (!btn) return;
+    const current = els.modelSelect?.value;
+    const fav = !!current && isFavoriteModel(current);
+    btn.setAttribute('aria-pressed', String(fav));
+    btn.title = fav ? 'Remove from favourites' : 'Add current model to favourites';
+    const icon = btn.querySelector('.material-icons-outlined');
+    if (icon) icon.textContent = fav ? 'star' : 'star_border';
+}
+
 // Model Management
 export async function loadModels() {
+    await loadModelPreferences();
     if(state.models.length > 0) return;
-    
+
     // Try to load from cache in IndexedDB first
     const cachedModels = await db.settings.get('cached_models');
     if (cachedModels && Array.isArray(cachedModels.value) && cachedModels.value.length > 0) {
@@ -91,7 +161,8 @@ export function populateModelSelect(models) {
     models.forEach(m => {
         if (m.id === currentModel) found = true;
     });
-    populateSelectWithModels(els.modelSelect, models);
+    const ordered = [...models].sort((a, b) => modelOrderRank(a.id) - modelOrderRank(b.id));
+    populateSelectWithModels(els.modelSelect, ordered);
     if(!found && currentModel) {
          const opt = document.createElement('option');
          opt.value = currentModel;
@@ -99,29 +170,29 @@ export function populateModelSelect(models) {
          els.modelSelect.prepend(opt);
     }
     els.modelSelect.value = currentModel;
-    
+
     // Update cost display when model selection changes
     updateCostDisplay();
+    syncFavoriteButton();
+}
+
+function capabilityFilterFlags(prefixEls) {
+    const get = id => document.getElementById(id)?.checked === true;
+    return {
+        freeOnly: prefixEls.freeOnly,
+        visionOnly: get(prefixEls.vision),
+        searchOnly: get(prefixEls.search),
+        reasoningOnly: get(prefixEls.reasoning)
+    };
 }
 
 export function filterModels() {
     const query = els.modelSearch.value.toLowerCase();
-    const freeOnly = els.freeOnlyFilter.checked;
-    
-    const filtered = state.models.filter(m => {
-        const matchesQuery = (m.name && m.name.toLowerCase().includes(query)) || 
-                             m.id.toLowerCase().includes(query);
-        
-        if (!matchesQuery) return false;
-        
-        if (freeOnly) {
-            return isFreeModel(m);
-        }
-        
-        return true;
+    const flags = capabilityFilterFlags({
+        freeOnly: els.freeOnlyFilter.checked,
+        vision: 'vision-only-filter', search: 'search-only-filter', reasoning: 'reasoning-only-filter'
     });
-    
-    populateModelSelect(filtered);
+    populateModelSelect(state.models.filter(m => modelMatchesFilters(m, { query, ...flags })));
 }
 
 async function fetchPuterModelsWithRetry() {
