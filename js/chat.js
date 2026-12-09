@@ -29,7 +29,7 @@ export function handleInputKey(e) {
 
 export async function sendMessage() {
     const text = els.input.value.trim();
-    if (!text && state.attachedImages.length === 0) return;
+    if (!text && state.attachedImages.length === 0 && !(state.attachedFiles || []).length) return;
 
     // Check if assistant response is already in progress - if so, abort it
     if (state.isGenerating) {
@@ -62,7 +62,7 @@ export async function sendMessage() {
     await processUserTurn(text);
     
     // Clear attached images after processing
-    setState({ attachedImages: [] });
+    setState({ attachedImages: [], attachedFiles: [] });
     // Image preview will update automatically via subscription
 }
 
@@ -72,29 +72,43 @@ async function processUserTurn(text) {
         setState({ currentChatId: generateUniqueId() });
     }
 
-    // Create message content with images
+    // Create message content with images and/or text-file attachments
     let messageContent = text;
     let hasImagesForApi = false;
+    const attachedFiles = (state.attachedFiles || []).map(f => ({
+        name: String(f.name || 'file').replace(/[<>\r\n]/g, '').slice(0, 200),
+        text: String(f.text || ''),
+        size: f.size
+    }));
 
-    if (state.attachedImages.length > 0) {
-        hasImagesForApi = true;
+    if (state.attachedImages.length > 0 || attachedFiles.length > 0) {
+        hasImagesForApi = state.attachedImages.length > 0;
         const contentParts = [];
 
-        // Add text first (if present) with proper type
         if (text.trim()) {
-            contentParts.push({
-                type: 'text',
-                text: text
-            });
-        } else {
-            // If no text provided, add a default prompt
+            contentParts.push({ type: 'text', text: text });
+        } else if (hasImagesForApi) {
             contentParts.push({
                 type: 'text',
                 text: 'Please analyze this image and describe what you see.'
             });
+        } else {
+            contentParts.push({
+                type: 'text',
+                text: 'Please read the attached file(s) and respond to them.'
+            });
         }
 
-        // Add images with proper type
+        // Text files ride as one delimited text part each. The stored
+        // `files` field below is display/export metadata; the part is
+        // what the API receives.
+        for (const file of attachedFiles) {
+            contentParts.push({
+                type: 'text',
+                text: `<attached_file name="${file.name}">\n${file.text}\n</attached_file>`
+            });
+        }
+
         state.attachedImages.forEach(imageData => {
             contentParts.push({
                 type: 'image_url',
@@ -105,11 +119,12 @@ async function processUserTurn(text) {
         messageContent = contentParts;
     }
 
-    // Store the message with images for rendering
+    // Store the message with images/files for rendering
     const newMessage = {
         role: 'user',
         content: messageContent,
         images: hasImagesForApi ? state.attachedImages.map(img => img.dataUrl) : null,
+        ...(attachedFiles.length ? { files: attachedFiles } : {}),
         // Snapshot the system prompt that will be used for the AI's response
         // to this turn. Consumers of the exported JSON can use this to
         // understand which prompt influenced each assistant response.

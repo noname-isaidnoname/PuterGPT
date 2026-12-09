@@ -122,6 +122,17 @@ export function renderMessage(index, message, isTyping = false) {
             innerContent += imageHtml;
         }
 
+        // Text-file attachments: name + collapsible pre-escaped preview.
+        // The full text also lives in a content part; getMessageText would
+        // otherwise dump it into the bubble, so it is filtered out below.
+        if (Array.isArray(message.files) && message.files.length > 0) {
+            for (const file of message.files) {
+                if (!file || typeof file.name !== 'string') continue;
+                const body = typeof file.text === 'string' ? file.text : '';
+                innerContent += `<details class="attached-file-details"><summary>${escapeHtml(file.name)} (${body.length.toLocaleString()} chars)</summary><pre>${escapeHtml(body)}</pre></details>`;
+            }
+        }
+
         // Handle text content
         const textContent = getMessageText(message);
         if (textContent.trim()) {

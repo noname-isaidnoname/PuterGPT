@@ -277,6 +277,7 @@ const useAppStore = createStore((set, get) => ({
   systemPromptOverride: null,
   variantsEnabled: false,
   attachedImages: [], // Array of { file, dataUrl, name } objects
+  attachedFiles: [], // Array of { name, text, size } text-file attachments
   
   // Models state
   models: [],
@@ -320,7 +321,7 @@ const useAppStore = createStore((set, get) => ({
   addAttachedImage: (image) => set((state) => ({ 
     attachedImages: [...state.attachedImages, image] 
   })),
-  clearAttachedImages: () => set({ attachedImages: [] }),
+  clearAttachedImages: () => set({ attachedImages: [], attachedFiles: [] }),
   
   setModels: (models) => set({ models }),
   
@@ -337,7 +338,7 @@ const useAppStore = createStore((set, get) => ({
     generationParams: { temperature: null, maxTokens: null },
     systemPromptOverride: null,
     messages: [],
-    attachedImages: []
+    attachedImages: [], attachedFiles: []
   }),
 
   // Load chat data
@@ -347,7 +348,7 @@ const useAppStore = createStore((set, get) => ({
     generationParams: chatData.generationParams || { temperature: null, maxTokens: null },
     systemPromptOverride: typeof chatData.systemPromptOverride === 'string' ? chatData.systemPromptOverride : null,
     messages: chatData.messages,
-    attachedImages: []
+    attachedImages: [], attachedFiles: []
   })
 }));
 

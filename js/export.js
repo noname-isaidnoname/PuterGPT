@@ -205,7 +205,7 @@ export async function loadSharedChat() {
                 generationParams: normalizeGenerationParams(null),
                 systemPromptOverride: normalizeSystemPromptOverride(sharedData.systemPromptOverride),
                 messages: sharedData.messages,
-                attachedImages: []
+                attachedImages: [], attachedFiles: []
             });
 
             emit('messages:rerender');
@@ -267,7 +267,7 @@ export async function importChatFromJson(jsonData) {
             generationParams: normalizeGenerationParams(jsonData.generationParams),
             systemPromptOverride: normalizeSystemPromptOverride(jsonData.systemPromptOverride),
             messages: jsonData.messages,
-            attachedImages: []
+            attachedImages: [], attachedFiles: []
         });
 
         emit('messages:rerender');

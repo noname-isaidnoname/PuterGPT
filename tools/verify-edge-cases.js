@@ -1837,6 +1837,65 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Text file attachments', async () => {
+    const bodies = [];
+    const page = await newPage(async route => {
+      const body = route.request().postDataJSON();
+      if (!body?.args?.messages?.[0]?.content?.includes('at most six words')) bodies.push(body);
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: NDJSON_OK });
+    });
+    try {
+      await subtest('text file attaches, sends as delimited part, renders as escaped text; oversize refused', async () => {
+        await seedToken(page);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.settings.put({ key: 'auto_name_chats', value: false });
+          const { setState } = await import('./js/store.js');
+          // Text-only model: text attachments must not trip the vision gate.
+          setState(s => ({ config: { ...s.config, modelId: 'puter:deepseek/deepseek-r1' } }));
+        });
+        await page.setInputFiles('#image-input', {
+          name: 'notes.md', mimeType: 'text/markdown',
+          buffer: Buffer.from('# Title\n<script>alert(1)</script> body text')
+        });
+        await page.waitForSelector('.attached-file-chip', { timeout: 10000 });
+        check(true, 'text attachment chip appears in the composer');
+        await sendAndSettle(page, 'summarize this');
+        const sent = bodies.at(-1)?.args?.messages?.at(-1)?.content;
+        const filePart = (Array.isArray(sent) ? sent : []).find(p => p?.text?.startsWith('<attached_file'));
+        check(!!filePart && filePart.text.includes('body text'),
+          `file rides in the request as a delimited text part (got ${JSON.stringify(sent || '').slice(0, 200)})`);
+        const render = await page.evaluate(() => {
+          const details = document.querySelector('.attached-file-details');
+          return {
+            summary: details?.querySelector('summary')?.textContent || '',
+            literalScript: details?.querySelector('pre')?.textContent.includes('<script>alert(1)</script>') || false,
+            liveScript: details?.querySelector('script') || null
+          };
+        });
+        check(render.summary.includes('notes.md'), 'bubble shows the attachment name');
+        check(render.literalScript && render.liveScript === null,
+          'file contents render as escaped text, never live markup');
+        const stored = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          return getState().messages.find(m => Array.isArray(m.files))?.files?.[0]?.name || null;
+        });
+        check(stored === 'notes.md', 'files metadata stored on the user message');
+        await page.setInputFiles('#image-input', {
+          name: 'huge.txt', mimeType: 'text/plain',
+          buffer: Buffer.alloc(200 * 1024, 65)
+        });
+        await page.waitForSelector('.toast.error', { timeout: 10000 });
+        const toastText = await page.locator('.toast.error').last().innerText();
+        check(toastText.includes('too large'), `oversize text file refused with a toast (${toastText})`);
+        check(await page.evaluate(() => document.querySelectorAll('.attached-file-chip').length) === 0,
+          'oversize file was not attached');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Composer drafts and prompt snippets', async () => {
     const page = await newPage(async route => route.fulfill({
       status: 200, contentType: 'application/x-ndjson', body: NDJSON_OK

@@ -194,3 +194,34 @@
 .puter-footer a:hover {
     text-decoration: underline;
 }
+
+/* Text-file attachment chips (composer preview) */
+.attached-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px 4px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    position: relative;
+}
+
+.attached-file-chip .remove-image {
+    position: static;
+    flex-shrink: 0;
+    background: var(--text-primary);
+    color: var(--bg-primary);
+    border: none;
+    border-radius: 50%;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 1;
+}

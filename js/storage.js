@@ -188,7 +188,7 @@ window.loadChat = async function(id) {
             generationParams: normalizeGenerationParams(chat.generationParams),
             systemPromptOverride: normalizeSystemPromptOverride(chat.systemPromptOverride),
             messages: chat.messages,
-            attachedImages: []
+            attachedImages: [], attachedFiles: []
         });
         emit('messages:rerender');
         await loadSavedChats();
@@ -340,7 +340,7 @@ on('chat:new-requested', () => {
         pendingChatData: null,
         generationParams: normalizeGenerationParams(null),
         systemPromptOverride: null,
-        attachedImages: []
+        attachedImages: [], attachedFiles: []
     });
     els.chatContainer.innerHTML = '';
     loadSavedChats();

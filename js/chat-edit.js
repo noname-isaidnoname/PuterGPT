@@ -72,6 +72,10 @@ function commitMessageEdit(index, newContent, { truncate = false } = {}) {
         const updatedMessage = newMessages[index].role === 'assistant'
             ? editActiveVariant(newMessages[index], newContent)
             : { ...newMessages[index], content: newContent };
+        // Editing a user message replaces its content wholesale (attachment
+        // parts are not carried into the textarea), so drop the rendered
+        // file metadata rather than showing files that will not be sent.
+        if (newMessages[index].role === 'user') delete updatedMessage.files;
         // When regenerating from a user message, refresh the system prompt
         // snapshot so the export reflects the prompt that will be (or just
         // was) used for the new assistant response. Assistant message edits

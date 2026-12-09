@@ -224,10 +224,10 @@
             <div class="input-wrapper">
                 <div id="image-preview" class="image-preview" style="display: none;"></div>
                 <textarea id="user-input" placeholder="Message PuterGPT… (Shift+Enter for newline)" rows="2"></textarea>
-                <input type="file" id="image-input" accept="image/*" multiple style="display: none;">
+                <input type="file" id="image-input" accept="image/*,.txt,.md,.markdown,.json,.csv,.js,.ts,.tsx,.jsx,.py,.html,.css,.log,.xml,.yaml,.yml,.ini,.toml,.sh" multiple style="display: none;">
                 <input type="file" id="import-input" accept=".json" style="display: none;">
                 <div class="input-function-row">
-                    <button id="image-btn" class="input-chip" onclick="document.getElementById('image-input').click()" title="Attach Images"><span class="material-icons-outlined">image</span><span class="input-chip-label">Image</span></button>
+                    <button id="image-btn" class="input-chip" onclick="document.getElementById('image-input').click()" title="Attach images or text files"><span class="material-icons-outlined">image</span><span class="input-chip-label">Attach</span></button>
                     <button id="voice-btn" class="input-chip" type="button" title="Start voice input" aria-label="Start voice input" aria-pressed="false" hidden><span class="material-icons-outlined">mic</span><span class="input-chip-label">Voice</span></button>
                     <button id="compare-btn" class="input-chip" type="button" title="Compare models" aria-label="Compare models"><span class="material-icons-outlined">compare_arrows</span><span class="input-chip-label">Compare</span></button>
                     <button id="snippets-btn" class="input-chip" type="button" title="Insert a saved prompt snippet" aria-label="Insert snippet"><span class="material-icons-outlined">bookmark_add</span><span class="input-chip-label">Snippets</span></button>

@@ -1,5 +1,5 @@
 // Bump this version whenever any cached application or CDN asset changes.
-const CACHE_NAME = 'putergpt-shell-v17';
+const CACHE_NAME = 'putergpt-shell-v18';
 const APP_SHELL = [
     './', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png',
     './css/base.css', './css/sidebar.css', './css/chat.css', './css/message-actions.css',

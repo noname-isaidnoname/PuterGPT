@@ -8,7 +8,8 @@ import { normalizeGenerationParams } from './generation-params.js';
 
 // Set up reactive subscription to update image preview when attached images change
 subscribe((newState, prevState) => {
-    if (newState.attachedImages !== prevState.attachedImages) {
+    if (newState.attachedImages !== prevState.attachedImages
+        || newState.attachedFiles !== prevState.attachedFiles) {
         updateImagePreview();
     }
 });
@@ -116,7 +117,8 @@ async function updateImagePreview() {
     const { state, els } = await import('./state.js');
     const imagePreview = document.getElementById('image-preview');
 
-    if (state.attachedImages.length === 0) {
+    const files = state.attachedFiles || [];
+    if (state.attachedImages.length === 0 && files.length === 0) {
         imagePreview.style.display = 'none';
         imagePreview.innerHTML = '';
         return;
@@ -144,6 +146,24 @@ async function updateImagePreview() {
         imageItem.appendChild(img);
         imageItem.appendChild(removeBtn);
         imagePreview.appendChild(imageItem);
+    });
+
+    files.forEach((fileData, index) => {
+        const chip = document.createElement('div');
+        chip.className = 'attached-file-chip';
+        const label = document.createElement('span');
+        label.textContent = `${fileData.name} (${(fileData.text || '').length.toLocaleString()} chars)`;
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'remove-image';
+        removeBtn.type = 'button';
+        removeBtn.textContent = '×';
+        removeBtn.title = 'Remove attachment';
+        removeBtn.onclick = async () => {
+            const { imageUtils } = await import('./image-utils.js');
+            await imageUtils.removeFile(index);
+        };
+        chip.append(label, removeBtn);
+        imagePreview.appendChild(chip);
     });
 }
 let activeContextChatId = null;
@@ -288,7 +308,7 @@ window.newChat = () => {
         pendingChatData: null,
         generationParams: normalizeGenerationParams(null),
         systemPromptOverride: null,
-        attachedImages: []
+        attachedImages: [], attachedFiles: []
     });
     els.chatContainer.innerHTML = '';
     emit('chats:refresh-needed');
