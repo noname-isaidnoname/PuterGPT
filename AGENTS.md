@@ -152,7 +152,7 @@ If `playwright` is installed but `chromium` binary isn't, Don't ask the user whe
 - Per above timing instructions, avoid repeating the same long-running command multiple times in a row (e.g. this includes running edge case verifications several times in a row without failing fast on specific conditions) when they could've been handled better through reasoning/techniques.
 - NEVER use subagents UNLESS the user asks you to use them (whether explicitly at the start of the task or mid-task, user message containing `@explore` or `@general` count as explicit ask).
 - Do NOT read tools/.env file in any way, printing the contents will have it land in your conversation history and potentially expose sensitive information. Scripts can read the file but should never print it to stdout.
-- The tools/.env file contains `PUTER_TOKEN`, use this token to authenticate with the Puter API if needed.
+- The tools/.env file contains `PUTER_TOKEN`, use this token to authenticate with the Puter API if needed. if it doesn't work (either limited or expired) when you need it (blocked), stop-and-ask the user.
 
 ## Plans (.plans/)
 
@@ -168,10 +168,11 @@ Rules:
 - If a plan turns out to be wrong or obsolete mid-flight, say so in the file (a short "Abandoned: <reason>" note) and move it to `done/` anyway, or back to `draft/` if it needs rework. Don't delete plans silently.
 - Multiple files per plan are fine (e.g. `plan.md` + `plan-notes.md`); move them together.
 - Plans may reference AGENTS.md sections; keep both accurate when either changes.
+- Since plans are local-only (will not commit), you may personalize these to the user rather than making them portable (being generic, not naming which path to some file, etc).
 
 ## Commit conventions
 
-Short imperative summaries (`redesign: …` is fine). No attribution of tools/models in commit messages or code comments without explicit user consent prior. Only commit what the user asked to be committed or if they simply asked to; the working tree should stay clean of scratch files (no `.fallow/`, `node_modules`, or stray screenshots — none of those belong in this repo). The exception is `screenshots/`: screenshots stored there and referenced by the documentation are part of the repository and may be committed. When in doubt about unrelated changes in the working tree, leave them alone.
+Short imperative summaries (`redesign: …` is fine). No attribution of tools/models in commit messages or code comments without explicit user consent prior. Only commit what the user asked to be committed or if they simply asked to (if they didn't: recommend the user to commit with the provided commit message at the end of your response when your task is done-ish); the working tree should stay clean of scratch files (no `.fallow/`, `node_modules`, or stray screenshots — none of those belong in this repo). The exception is `screenshots/`: screenshots stored there and referenced by the documentation are part of the repository and may be committed. When in doubt about unrelated changes in the working tree, leave them alone.
 
 ## Updating this file
 

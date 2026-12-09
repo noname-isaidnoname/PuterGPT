@@ -331,6 +331,7 @@ function handleComplete(ctx, final, { inputTokens, currentModel, currentToken, o
 
         const outputTokens = estimateTokens(finalContent);
         msg.cost = calculateMessageCost(inputTokens, outputTokens, currentModel?.costInfo);
+        msg.modelId = currentModel?.id || state.config.modelId;
         if (ctx.originalMessage) {
             state.messages[ctx.aiMsgIndex] = finalContent || finalReasoning
                 ? addResponseVariant(ctx.originalMessage, msg)

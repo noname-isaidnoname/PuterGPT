@@ -483,3 +483,24 @@
     color: var(--text-secondary);
     word-break: break-all;
 }
+
+/* Settings → Data usage summary */
+.data-stats-body {
+    margin-top: 4px;
+}
+
+.data-stats-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.data-stats-value {
+    color: var(--text-primary);
+    text-align: right;
+    word-break: break-word;
+}

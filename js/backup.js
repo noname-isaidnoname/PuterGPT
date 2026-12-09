@@ -163,6 +163,10 @@ window.exportFullBackup = async () => {
         const includeTokens = document.getElementById('backup-include-tokens').checked;
         const json = await createBackup(includeTokens);
         downloadJsonFile(json, `putergpt-backup-${new Date().toISOString().slice(0, 10)}.json`);
+        try {
+            await db.settings.put({ key: 'last_backup_at', value: Date.now() });
+            emit('data:stats-refresh');
+        } catch (e) { reportStorageError(e); }
         const result = JSON.parse(json);
         if (result.themeRecovery || result.legacyChatRecovery) {
             emit('toast:show', result.themeRecovery

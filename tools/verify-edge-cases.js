@@ -1837,6 +1837,40 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Data stats summary (storage, counts, estimated costs)', async () => {
+    const page = await newPage();
+    try {
+      await subtest('data panel summarises seeded chats and last backup', async () => {
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          const { emit } = await import('./js/event-bus.js');
+          await db.chats.bulkPut([
+            { id: 'stats-1', title: 'Stats chat', lastModified: 1, messages: [
+              { role: 'user', content: 'hi' },
+              { role: 'assistant', content: 'paid', modelId: 'some/model',
+                cost: { cost: 0.0123, formatted: '$0.012300' } },
+              { role: 'assistant', content: 'free', cost: { cost: 0, formatted: 'Free' } },
+              { role: 'assistant', content: 'legacy no cost' }
+            ] },
+            { id: 'stats-2', title: 'Second', lastModified: 2, messages: [] }
+          ]);
+          await db.settings.put({ key: 'last_backup_at', value: 1735689600000 });
+          emit('data:stats-refresh');
+        });
+        await page.waitForFunction(() =>
+          document.getElementById('data-stats-body')?.textContent.includes('Saved chats'), null, { timeout: 10000 });
+        const text = await page.locator('#data-stats-body').innerText();
+        check(text.includes('2 (4 messages)'), 'chat and message counts shown');
+        check(text.includes('~$0.0123'), 'estimated cost total shown');
+        check(text.includes('some/model'), 'per-model breakdown shown for recorded modelId');
+        check(text.includes('Unknown model'), 'legacy costed messages bucketed as unknown');
+        check(/2025|Browser storage used/.test(text), 'last backup / storage rows rendered');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
 
 
 

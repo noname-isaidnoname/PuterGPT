@@ -18,6 +18,7 @@ import './variants.js';
 import './compare.js';
 import { registerPWA } from './pwa.js';
 import { initializeShortcuts } from './shortcuts.js';
+import { initializeDataStats } from './data-stats.js';
 import { installDialogGuard } from './modal-helper.js';
 import { loadCustomThemes } from './theme-generator.js';
 import { emit } from './event-bus.js';
@@ -32,6 +33,7 @@ async function bootstrap() {
     initializeGenerationParams();
     initializeVoiceInput();
     initializeShortcuts();
+    initializeDataStats();
     // Perform migration if needed
     await migrateFromLocalStorage();
     await bootstrapThemes();

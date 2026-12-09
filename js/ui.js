@@ -271,6 +271,7 @@ window.switchSettingsTab = (tab) => {
     modal.querySelectorAll('.settings-panel').forEach(panel => {
         panel.classList.toggle('active', panel.id === `settings-panel-${tab}`);
     });
+    if (tab === 'data') emit('data:stats-refresh');
     if (window.innerWidth <= 768) {
         modal.querySelector(`.settings-tab[data-tab="${tab}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
