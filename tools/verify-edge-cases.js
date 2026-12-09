@@ -1837,6 +1837,84 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Composer drafts and prompt snippets', async () => {
+    const page = await newPage(async route => route.fulfill({
+      status: 200, contentType: 'application/x-ndjson', body: NDJSON_OK
+    }));
+    try {
+      await subtest('drafts survive chat switches, clear on send; snippets CRUD + insert', async () => {
+        await seedToken(page);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.settings.put({ key: 'auto_name_chats', value: false });
+          await db.chats.bulkPut([
+            { id: 'draft-a', title: 'Chat A', lastModified: 2, messages: [{ role: 'user', content: 'in A' }] },
+            { id: 'draft-b', title: 'Chat B', lastModified: 1, messages: [{ role: 'user', content: 'in B' }] }
+          ]);
+          await window.loadChat('draft-a');
+        });
+        await page.focus('#user-input');
+        await page.fill('#user-input', 'half-typed thought for A');
+        await page.waitForTimeout(600); // debounce + IndexedDB put
+        await page.evaluate(async () => { await window.loadChat('draft-b'); });
+        await page.waitForFunction(() =>
+          document.getElementById('user-input').value === '', null, { timeout: 10000 });
+        check(true, 'switching chats clears the composer for the other chat');
+        await page.evaluate(async () => { await window.loadChat('draft-a'); });
+        await page.waitForFunction(() =>
+          document.getElementById('user-input').value.includes('half-typed thought for A'), null, { timeout: 10000 });
+        check(true, 'draft restored when switching back');
+        // Send the draft itself; it must not resurrect afterwards.
+        await page.focus('#user-input');
+        await page.press('#user-input', 'Enter');
+        await page.waitForFunction(() =>
+          document.getElementById('send-btn')?.getAttribute('title') === 'Send message', null, { timeout: 15000 });
+        await page.evaluate(async () => {
+          await window.loadChat('draft-b');
+          await window.loadChat('draft-a');
+        });
+        await page.waitForTimeout(400);
+        const afterSend = await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          return {
+            value: document.getElementById('user-input').value,
+            stored: (await db.settings.get('draft:draft-a'))?.value ?? null
+          };
+        });
+        check(afterSend.value === '' && afterSend.stored === null,
+          `sent draft cleared from composer and storage (value="${afterSend.value}")`);
+        // Snippets: add via Settings → General, insert from the composer.
+        await page.evaluate(async () => {
+          window.openSettings();
+          window.switchSettingsTab('general');
+        });
+        await page.click('#add-snippet-btn');
+        await page.fill('#snippet-label-input', 'Explain like I\'m five');
+        await page.fill('#snippet-text-input', 'Explain simply, with an everyday analogy.');
+        await page.click('#snippet-save-btn');
+        await page.waitForFunction(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          return ((await db.settings.get('prompt_snippets'))?.value || []).length === 1;
+        }, null, { timeout: 10000 });
+        check(true, 'snippet saved from settings');
+        await page.evaluate(async () => { window.closeSettings(); });
+        await page.focus('#user-input');
+        await page.fill('#user-input', 'Say: ');
+        await page.evaluate(() => {
+          const input = document.getElementById('user-input');
+          input.selectionStart = input.selectionEnd = input.value.length;
+        });
+        await page.click('#snippets-btn');
+        await page.click('.snippet-item');
+        await page.waitForFunction(() =>
+          document.getElementById('user-input').value.includes('everyday analogy'), null, { timeout: 10000 });
+        check(true, 'snippet inserted at the cursor without sending');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Model picker filters, favourites and recents', async () => {
     const page = await newPage();
     try {

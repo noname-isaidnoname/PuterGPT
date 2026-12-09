@@ -512,3 +512,51 @@
 .context-budget-over {
     color: var(--danger) !important;
 }
+
+/* Prompt snippets (Settings → General manager + composer picker) */
+.snippet-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.snippet-empty {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    padding: 6px 0;
+}
+
+.snippet-picker-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.snippet-picker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 12px;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.snippet-item {
+    font: inherit;
+    text-align: left;
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.snippet-item:hover {
+    background: var(--btn-hover-bg);
+}

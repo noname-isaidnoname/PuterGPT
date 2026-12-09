@@ -7,6 +7,7 @@ import { setState } from './store.js';
 import { emit, on } from './event-bus.js';
 import './chat-edit.js'; // Registers global edit functions
 import { effectiveSystemPrompt } from './chat-system-prompt.js';
+import { clearCurrentDraft } from './drafts.js';
 
 // Chat Logic & Rendering
 window.showChatContextMenu = showChatContextMenu;
@@ -53,9 +54,10 @@ export async function sendMessage() {
         return;
     }
 
+    clearCurrentDraft();
     els.input.value = '';
     resizeInput();
-    
+
     // Process message with images first
     await processUserTurn(text);
     

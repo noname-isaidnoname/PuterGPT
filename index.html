@@ -230,6 +230,7 @@
                     <button id="image-btn" class="input-chip" onclick="document.getElementById('image-input').click()" title="Attach Images"><span class="material-icons-outlined">image</span><span class="input-chip-label">Image</span></button>
                     <button id="voice-btn" class="input-chip" type="button" title="Start voice input" aria-label="Start voice input" aria-pressed="false" hidden><span class="material-icons-outlined">mic</span><span class="input-chip-label">Voice</span></button>
                     <button id="compare-btn" class="input-chip" type="button" title="Compare models" aria-label="Compare models"><span class="material-icons-outlined">compare_arrows</span><span class="input-chip-label">Compare</span></button>
+                    <button id="snippets-btn" class="input-chip" type="button" title="Insert a saved prompt snippet" aria-label="Insert snippet"><span class="material-icons-outlined">bookmark_add</span><span class="input-chip-label">Snippets</span></button>
                     <button id="send-btn" onclick="handleSendButtonClick()" title="Send message"><span class="material-icons-outlined">arrow_upward</span></button>
                 </div>
             </div>
@@ -382,6 +383,12 @@
                             <label for="chat-system-prompt">System prompt for this chat only</label>
                             <textarea id="chat-system-prompt" rows="3" placeholder="Leave blank to use the global prompt above"></textarea>
                             <p id="chat-system-prompt-hint" style="font-size:0.78rem; color: var(--text-secondary); margin-top:4px;">Open a saved chat to set a prompt just for it.</p>
+                        </div>
+
+                        <div class="select-group">
+                            <label>Prompt snippets</label>
+                            <div id="snippet-manager-list"></div>
+                            <button class="btn" type="button" id="add-snippet-btn" style="margin-top:8px">Add snippet</button>
                         </div>
 
                         <div class="settings-toggle-row">
