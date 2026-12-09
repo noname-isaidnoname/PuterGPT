@@ -1,5 +1,5 @@
 import { state, els } from './state.js';
-import { getMessageText } from './utils.js';
+import { getMessageText, generateUniqueId } from './utils.js';
 import { emit, on } from './event-bus.js';
 import { db, reportStorageError } from './indexeddb-storage.js';
 import { setState, subscribe } from './store.js';
@@ -226,6 +226,65 @@ window.toggleChatPin = async id => {
         await loadSavedChats();
     } catch (error) {
         if (!reportStorageError(error)) emit('toast:show', 'Failed to update pin', 'error');
+    }
+};
+
+// Fork/duplicate: clone a chat record under a fresh id. Provenance fields
+// that identified the *original* record (legacy-migration proof, import/
+// share origins) are dropped; tags/generation params/system prompt carry.
+function forkRecord(source, title, messages) {
+    const clone = structuredClone(source);
+    for (const key of Object.keys(clone)) {
+        if (/^__puterLegacyMigrationProof_*$/.test(key)) delete clone[key];
+    }
+    delete clone.importedAt;
+    delete clone.sharedAt;
+    delete clone.originalExportedAt;
+    delete clone.pendingChatData;
+    return {
+        ...clone,
+        id: generateUniqueId(),
+        title,
+        messages: structuredClone(messages),
+        pinned: false,
+        archived: false,
+        lastModified: Date.now()
+    };
+}
+
+window.duplicateChat = async (id) => {
+    try {
+        const source = await db.chats.get(id);
+        if (!source) { emit('toast:show', 'Chat not found', 'error'); return; }
+        const copy = forkRecord(source, `${source.title || 'New Chat'} (copy)`, source.messages || []);
+        await db.chats.put(copy);
+        emit('search:rebuild');
+        await loadSavedChats();
+        emit('toast:show', 'Chat duplicated');
+    } catch (error) {
+        if (!reportStorageError(error)) emit('toast:show', 'Failed to duplicate chat', 'error');
+    }
+};
+
+// Branch the active conversation: new chat containing messages up to index.
+window.forkChatAt = async (index) => {
+    if (state.isGenerating) { emit('toast:show', 'Stop generation before forking.', 'warning'); return; }
+    if (!state.currentChatId || !state.messages[index]) {
+        emit('toast:show', 'Open a saved chat to fork it.', 'warning');
+        return;
+    }
+    abortAssistantResponse();
+    try {
+        const source = (await db.chats.get(state.currentChatId))
+            || { id: state.currentChatId, title: 'New Chat', messages: state.messages,
+                 generationParams: state.generationParams, systemPrompt: state.config.systemPrompt };
+        const title = `${source.title || 'New Chat'} (fork)`;
+        const fork = forkRecord(source, title, state.messages.slice(0, index + 1));
+        await db.chats.put(fork);
+        await loadChat(fork.id);
+        emit('toast:show', 'Forked chat from here');
+    } catch (error) {
+        if (!reportStorageError(error)) emit('toast:show', 'Failed to fork chat', 'error');
     }
 };
 

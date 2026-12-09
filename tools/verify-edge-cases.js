@@ -1837,6 +1837,68 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Fork and duplicate chats', async () => {
+    const page = await newPage();
+    try {
+      await subtest('duplicate copies record; fork branches at a message', async () => {
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.chats.put({
+            id: 'fork-src', title: 'Source chat', lastModified: 5, pinned: true,
+            importedAt: '2026-01-01T00:00:00.000Z', tags: ['rust'],
+            generationParams: { temperature: 0.5, maxTokens: null },
+            messages: [
+              { role: 'user', content: 'first question' },
+              { role: 'assistant', content: 'first answer', variants: [
+                { role: 'assistant', content: 'first answer' },
+                { role: 'assistant', content: 'alt answer' }
+              ], activeVariant: 1 },
+              { role: 'user', content: 'second question' },
+              { role: 'assistant', content: 'second answer' }
+            ]
+          });
+          await window.loadChat('fork-src');
+        });
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.message').length === 4, null, { timeout: 10000 });
+        const forkBtn = await page.evaluate(() =>
+          !!document.querySelector('.message[data-index="1"] .action-btn.fork'));
+        check(forkBtn, 'fork button rendered in message footer');
+        await page.evaluate(async () => { await window.forkChatAt(1); });
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.message').length === 2, null, { timeout: 10000 });
+        const state = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          const { db } = await import('./js/indexeddb-storage.js');
+          const src = await db.chats.get('fork-src');
+          return {
+            currentTitle: (await db.chats.get(getState().currentChatId))?.title,
+            srcCount: src.messages.length,
+            srcPinned: src.pinned,
+            fork: await db.chats.get(getState().currentChatId)
+          };
+        });
+        check(state.currentTitle === 'Source chat (fork)', `fork loaded with fork title (${state.currentTitle})`);
+        check(state.srcCount === 4 && state.srcPinned === true, 'source chat untouched by fork');
+        check(state.fork.messages.length === 2
+          && state.fork.messages[1].content === 'first answer'
+          && state.fork.messages[1].activeVariant === 1,
+          'fork keeps messages up to the branch point, variants intact');
+        check(!state.fork.importedAt && state.fork.pinned === false && state.fork.archived === false,
+          'fork drops import provenance/pin/archive');
+        await page.evaluate(async () => { await window.duplicateChat('fork-src'); });
+        const copies = await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          return (await db.chats.toArray()).filter(c => c.title === 'Source chat (copy)');
+        });
+        check(copies.length === 1 && copies[0].messages.length === 4 && copies[0].id !== 'fork-src',
+          'duplicate creates a full independent copy');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Chat tags and archive (filter, chips, backup)', async () => {
     const page = await newPage();
     try {

@@ -210,6 +210,9 @@ export function renderMessage(index, message, isTyping = false) {
                     <button class="action-btn edit" onclick="enterEditMode(${index})" title="Edit Message">
                         <span class="material-icons-outlined">edit</span>
                     </button>
+                    <button class="action-btn fork" onclick="forkChatAt(${index})" title="Fork chat from here" aria-label="Fork chat from here">
+                        <span class="material-icons-outlined">call_split</span>
+                    </button>
                 ` : ''}
             </div>
         </div>

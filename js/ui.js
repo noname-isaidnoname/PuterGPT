@@ -247,6 +247,11 @@ window.handleEditChatTags = async () => {
     });
 };
 
+window.handleDuplicateChat = () => {
+    window.duplicateChat(activeContextChatId);
+    hideContextMenu();
+};
+
 window.handleToggleArchiveChat = () => {
     window.toggleChatArchive(activeContextChatId);
     hideContextMenu();
