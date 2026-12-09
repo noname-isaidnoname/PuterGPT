@@ -326,6 +326,10 @@ window.switchSettingsTab = (tab) => {
     modal.querySelectorAll('.settings-panel').forEach(panel => {
         panel.classList.toggle('active', panel.id === `settings-panel-${tab}`);
     });
+    // The content column is the scroller; reopening a tab mid-scroll kept
+    // its heading clipped under the modal header.
+    const scroller = modal.querySelector('.settings-content');
+    if (scroller) scroller.scrollTop = 0;
     if (tab === 'data') emit('data:stats-refresh');
     if (window.innerWidth <= 768) {
         modal.querySelector(`.settings-tab[data-tab="${tab}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

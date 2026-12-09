@@ -28,6 +28,25 @@ Lightpanda and falls back to Playwright:
 
 Screenshots land in `$TMPDIR/putergpt-tools` by default; nothing is written into the repo.
 
+### screenshot-ui.js (manual visual checks, not part of verify-all)
+
+`screenshot-ui.js` seeds deterministic chats/settings (rich threads, a
+`length`-truncated reply for the Continue button, tags/archive, snippets,
+attachments) with the Puter API and model list mocked, then writes PNGs to
+`--out DIR` (default `$TMPDIR/putergpt-ui-shots`) covering the chat view,
+composer, snippet manager/picker, every settings panel, and mobile
+chat/sidebar/model views:
+
+```bash
+node tools/screenshot-ui.js                      # all 14 shots
+node tools/screenshot-ui.js --only continue,mobile
+node tools/screenshot-ui.js --out screenshots    # only if the shots are meant for the docs
+```
+
+Playwright-only (Lightpanda has no graphical engine). Use it whenever a UI
+change needs actual eyes on it — the assertion harnesses above check
+structure/behavior, not appearance.
+
 ## CDN asset cache
 
 The app loads a handful of pinned (SRI) CDN assets on every page boot (marked,
