@@ -36,7 +36,7 @@ const CANNED_MODELS = {
   models: [
     { id: 'puter:anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5', costs: { input_tokens: 300, output_tokens: 1500 }, modalities: { input: ['text', 'image'] } },
     { id: 'puter:openai/gpt-4o', name: 'GPT-4o', costs: { input_tokens: 250, output_tokens: 1000 }, modalities: { input: ['text', 'image'] } },
-    { id: 'puter:openrouter/google/gemini-2.5-flash', name: 'Gemini 2.5 Flash', costs: { input_tokens: 30, output_tokens: 250, web_search: 0 }, modalities: { input: ['text', 'image'] } },
+    { id: 'puter:openrouter/google/gemini-2.5-flash', name: 'Gemini 2.5 Flash', costs: { input_tokens: 30, output_tokens: 250, web_search: 0 }, modalities: { input: ['text', 'image'] }, context: 128000, max_tokens: 8192, features: ['web-search'], capabilities: ['Reasoning', 'TG'] },
     { id: 'puter:deepseek/deepseek-r1', name: 'DeepSeek R1 Reasoning', costs: { input_tokens: 55, output_tokens: 219 }, modalities: { input: ['text'] } },
     { id: 'openrouter:google/gemini-2.0-flash-lite-preview-02-05:free', name: 'Gemini 2.0 Flash Lite', costs: { input_tokens: 0, output_tokens: 0 }, modalities: { input: ['text', 'image'] } },
     { id: 'openrouter:deepseek/deepseek-r1:free', name: 'DeepSeek R1', costs: { input_tokens: 0, output_tokens: 0 }, modalities: { input: ['text'] } },
@@ -1831,6 +1831,51 @@ async function runEdgeCases(opts = {}) {
         await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim() === '#ffffff', null, { timeout: 5000 }).catch(() => {});
         const lightBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim());
         check(lightBg === '#ffffff', `light theme restored (--bg-primary=${lightBg})`);
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
+  scenario('Context budget (limit parsing, display, trim)', async () => {
+    const page = await newPage();
+    try {
+      await subtest('known limit parses and displays; trim keeps system+last and never mutates', async () => {
+        await page.evaluate(async () => {
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, modelId: 'puter:openrouter/google/gemini-2.5-flash' },
+            messages: [
+              { role: 'user', content: 'word '.repeat(400) },
+              { role: 'assistant', content: 'word '.repeat(400) },
+              { role: 'user', content: 'latest question' }
+            ] }));
+        });
+        await page.waitForFunction(() =>
+          document.getElementById('context-budget-display')?.textContent.includes('128,000'), null, { timeout: 10000 });
+        check(true, 'context limit from payload shown (128,000)');
+        const result = await page.evaluate(async () => {
+          const { trimPayloadToLimit, estimatePayloadTokens } = await import('./js/context-budget.js');
+          const payload = [
+            { role: 'system', content: 'sys' },
+            { role: 'user', content: 'word '.repeat(400) },
+            { role: 'assistant', content: 'word '.repeat(400) },
+            { role: 'user', content: 'latest question' }
+          ];
+          const before = estimatePayloadTokens(payload);
+          const trimmed = trimPayloadToLimit(payload, 300);
+          return { before, omitted: trimmed.omitted, kept: trimmed.payload.length,
+            first: trimmed.payload[0].role, last: trimmed.payload.at(-1).content,
+            after: estimatePayloadTokens(trimmed.payload), originalKept: payload.length };
+        });
+        check(result.omitted > 0 && result.first === 'system' && result.last === 'latest question'
+          && result.originalKept === 4, `trim drops oldest only (omitted=${result.omitted})`);
+        const unknown = await page.evaluate(async () => {
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, modelId: 'puter:anthropic/claude-sonnet-4.5' } }));
+        });
+        await page.waitForFunction(() =>
+          document.getElementById('context-budget-display')?.textContent.includes('limit is unknown'), null, { timeout: 10000 });
+        check(true, 'unknown-limit model shows estimate only');
       });
     } finally {
       await page.close();

@@ -425,6 +425,7 @@
                             </div>
                             <select id="model-select"></select>
                             <div id="model-cost-display" class="model-cost-display" style="margin-top: 5px; font-size: 0.8rem; color: var(--text-secondary);"></div>
+                            <div id="context-budget-display" class="model-cost-display" style="margin-top: 2px; font-size: 0.8rem; color: var(--text-secondary);"></div>
                         </div>
 
                         <div class="generation-settings">
@@ -443,6 +444,16 @@
                             <button class="btn" type="button" id="reset-generation-params">Reset parameters</button>
                         </div>
 
+                        <div class="settings-toggle-row" id="trim-context-row" style="display:none">
+                            <div class="settings-toggle-text">
+                                <span class="settings-toggle-label">Trim older messages over the context limit</span>
+                                <span class="settings-toggle-desc">When this chat exceeds the model’s context limit, the oldest messages are left out of requests. Your saved chat is never changed.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="trim-context" aria-label="Trim older messages over the context limit">
+                                <span class="switch-track"></span>
+                            </label>
+                        </div>
                         <div class="settings-toggle-row">
                             <div class="settings-toggle-text">
                                 <span class="settings-toggle-label">Web search <span class="settings-badge">Experimental</span></span>

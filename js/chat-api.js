@@ -10,6 +10,7 @@ import { sanitizeHtml } from './sanitize.js';
 import { db, reportStorageError } from './indexeddb-storage.js';
 import { normalizeGenerationParams } from './generation-params.js';
 import { addResponseVariant } from './variants.js';
+import { isContextTrimEnabled, trimPayloadToLimit } from './context-budget.js';
 
 /**
  * Generation is tracked explicitly in the store as `state.isGenerating`
@@ -132,7 +133,10 @@ export async function triggerAssistantResponse({ autoTitle = false, regenerateIn
 
     try {
         const currentModel = state.models.find(m => m.id === state.config.modelId);
-        const { messagesPayload, inputTokens, enableVision, enableWebSearch } = buildRequestPayload(currentModel, !!ctx.originalMessage);
+        const { messagesPayload, inputTokens, enableVision, enableWebSearch, omittedForContext } = buildRequestPayload(currentModel, !!ctx.originalMessage);
+        if (omittedForContext > 0) {
+            emit('toast:show', `Context limit: left ${omittedForContext} older message${omittedForContext === 1 ? '' : 's'} out of this request. Your saved chat is unchanged.`, 'warning');
+        }
 
         await prepareAssistantBubble(ctx);
         if (ctx.settled) return; // aborted while the bubble was being prepared
@@ -195,14 +199,20 @@ function buildRequestPayload(currentModel, regenerating = false) {
     const enableVision = hasImagesForApi && modelSupportsVision;
     const enableWebSearch = modelSupportsSearch && state.config.enableWebSearch;
 
-    const messagesPayload = [
+    let messagesPayload = [
         { role: 'system', content: state.config.systemPrompt },
         ...conversation.map(({ variants, activeVariant, ...message }) => message)
     ];
+    let omittedForContext = 0;
+    if (isContextTrimEnabled() && currentModel && Number.isFinite(currentModel.contextLimit) && currentModel.contextLimit > 0) {
+        const trimmed = trimPayloadToLimit(messagesPayload, currentModel.contextLimit);
+        messagesPayload = trimmed.payload;
+        omittedForContext = trimmed.omitted;
+    }
     const inputText = messagesPayload.map(m => getMessageText(m)).join(' ');
     const inputTokens = estimateTokens(inputText);
 
-    return { messagesPayload, inputTokens, enableVision, enableWebSearch };
+    return { messagesPayload, inputTokens, enableVision, enableWebSearch, omittedForContext };
 }
 
 function buildStreamRequestBody({ messagesPayload, enableVision, enableWebSearch }) {

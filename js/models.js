@@ -246,10 +246,22 @@ function parseModelData(rawModels) {
             }
         }
         
+        // Context/output limits from the live payload (verified fields:
+        // maxInputTokens/context for input, max_tokens for output; 0 = unset).
+        const posNum = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+        const contextLimit = posNum(m.maxInputTokens) ?? posNum(m.context);
+        const maxOutputTokens = posNum(m.max_tokens);
+        const supportsReasoning = Array.isArray(m.capabilities) && m.capabilities.includes('Reasoning');
+        const supportsTools = m.tool_call === true
+            || (Array.isArray(m.features) && m.features.includes('function-calling'));
+
         // Check if model supports web search
         let supportsSearch = false;
-        // Primary: check if costs.web_search is defined in API response
-        if (m.costs && m.costs.web_search !== undefined) {
+        // Primary: explicit feature flag, then costs.web_search in the payload
+        if (Array.isArray(m.features) && m.features.includes('web-search')) {
+            supportsSearch = true;
+            if (!name.includes('(Web Search)')) name += " (Web Search)";
+        } else if (m.costs && m.costs.web_search !== undefined) {
             supportsSearch = true;
             name += " (Web Search)";
         } else {
@@ -267,11 +279,15 @@ function parseModelData(rawModels) {
             }
         }
         
-        return { 
-            id: m.id, 
-            name: name, 
+        return {
+            id: m.id,
+            name: name,
             supportsVision: supportsVision,
             supportsSearch: supportsSearch,
+            supportsReasoning: supportsReasoning,
+            supportsTools: supportsTools,
+            contextLimit: contextLimit,
+            maxOutputTokens: maxOutputTokens,
             costInfo: costInfo
         };
     });

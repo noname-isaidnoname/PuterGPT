@@ -504,3 +504,11 @@
     text-align: right;
     word-break: break-word;
 }
+
+.context-budget-warn {
+    color: var(--warning) !important;
+}
+
+.context-budget-over {
+    color: var(--danger) !important;
+}
