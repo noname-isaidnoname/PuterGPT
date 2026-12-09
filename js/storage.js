@@ -15,6 +15,31 @@ subscribe((newState, prevState) => {
 
 // Storage & Sidebar Management
 
+function renderTagChips(chats, activeQuery) {
+    const wrap = document.getElementById('sidebar-tag-chips');
+    if (!wrap) return;
+    const counts = new Map();
+    for (const chat of chats) {
+        if (chat.archived) continue;
+        for (const tag of normalizeTags(chat.tags)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+    wrap.textContent = '';
+    if (!counts.size) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    for (const [tag, count] of [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'sidebar-tag-chip' + (activeQuery === tag ? ' active' : '');
+        chip.textContent = `#${tag} ${count}`;
+        chip.onclick = () => {
+            const filter = document.getElementById('sidebar-filter');
+            filter.value = activeQuery === tag ? '' : tag;
+            loadSavedChats();
+        };
+        wrap.appendChild(chip);
+    }
+}
+
 async function saveChatToStorage() {
     const pending = state.pendingChatData?.id === state.currentChatId ? state.pendingChatData : null;
     if (!state.currentChatId || (state.messages.length === 0 && !pending)) return;
@@ -62,12 +87,34 @@ export async function getSavedChats() {
     return chats.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
 }
 
+// Tags: at most 8, lowercased, de-duped; a leading '#' is stripped.
+export function normalizeTags(input) {
+    const raw = Array.isArray(input) ? input : String(input ?? '').split(',');
+    const seen = new Set();
+    const out = [];
+    for (const piece of raw) {
+        const tag = String(piece ?? '').trim().replace(/^#+/, '').toLocaleLowerCase().slice(0, 24);
+        if (!tag || seen.has(tag)) continue;
+        seen.add(tag);
+        out.push(tag);
+        if (out.length >= 8) break;
+    }
+    return out;
+}
+
 export async function loadSavedChats() {
     const chats = await getSavedChats();
     els.savedChatsContainer.innerHTML = '';
     
     const query = document.getElementById('sidebar-filter').value.trim().toLocaleLowerCase();
-    const visible = chats.filter(chat => (chat.title || '').toLocaleLowerCase().includes(query));
+    const showArchived = document.getElementById('sidebar-show-archived')?.checked === true;
+    renderTagChips(chats, query);
+    const visible = chats.filter(chat => {
+        if (chat.archived && !showArchived && chat.id !== state.currentChatId) return false;
+        if (!query) return true;
+        return (chat.title || '').toLocaleLowerCase().includes(query)
+            || normalizeTags(chat.tags).some(t => t.includes(query));
+    });
     if (visible.length === 0) {
         els.savedChatsContainer.textContent = query ? 'No matching chats.' : 'No saved chats yet.';
         return;
@@ -103,7 +150,23 @@ export async function loadSavedChats() {
             pin.title = 'Pinned';
             div.appendChild(pin);
         }
+        if (chat.archived) {
+            const arch = document.createElement('span');
+            arch.className = 'material-icons-outlined';
+            arch.style.fontSize = '16px';
+            arch.textContent = 'archive';
+            arch.title = 'Archived';
+            div.appendChild(arch);
+        }
         div.appendChild(titleSpan);
+        const tags = normalizeTags(chat.tags);
+        if (tags.length) {
+            const tagSpan = document.createElement('span');
+            tagSpan.className = 'chat-tags-label';
+            tagSpan.textContent = tags.map(t => `#${t}`).join(' ');
+            tagSpan.title = tags.map(t => `#${t}`).join(' ');
+            div.appendChild(tagSpan);
+        }
         div.appendChild(moreBtn);
 
         div.onclick = () => loadChat(chat.id);
@@ -166,7 +229,39 @@ window.toggleChatPin = async id => {
     }
 };
 
+window.setChatTags = async (id, input) => {
+    const tags = normalizeTags(input);
+    try {
+        await db.transaction('rw', db.chats, async () => {
+            await db.chats.update(id, { tags });
+        });
+        emit('search:rebuild');
+        await loadSavedChats();
+        emit('toast:show', tags.length ? `Tags: ${tags.map(t => `#${t}`).join(' ')}` : 'Tags cleared');
+    } catch (error) {
+        if (!reportStorageError(error)) emit('toast:show', 'Failed to update tags', 'error');
+    }
+};
+
+window.toggleChatArchive = async id => {
+    try {
+        let archived;
+        await db.transaction('rw', db.chats, async () => {
+            const chat = await db.chats.get(id);
+            if (!chat) return;
+            archived = !chat.archived;
+            await db.chats.update(id, { archived });
+        });
+        emit('search:rebuild');
+        await loadSavedChats();
+        emit('toast:show', archived ? 'Chat archived' : 'Chat unarchived');
+    } catch (error) {
+        if (!reportStorageError(error)) emit('toast:show', 'Failed to archive chat', 'error');
+    }
+};
+
 document.getElementById('sidebar-filter').addEventListener('input', loadSavedChats);
+document.getElementById('sidebar-show-archived')?.addEventListener('change', loadSavedChats);
 
 // Wire up listeners
 on('chats:refresh-needed', () => {

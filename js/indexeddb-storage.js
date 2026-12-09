@@ -30,6 +30,12 @@ db.version(2).stores({
     settings: 'key, value'
 });
 
+db.version(3).stores({
+    chats: 'id, title, lastModified, pinned, *tags, archived',
+    tokens: 'id, name, value, token, status',
+    settings: 'key, value'
+});
+
 export { db };
 
 // The marker identifies the exact legacy payload, not merely a previous

@@ -37,6 +37,13 @@ function validateBackup(data) {
     for (const chat of data.chats) {
         if (!isObject(chat) || typeof chat.id !== 'string' || !chat.id || typeof chat.title !== 'string'
             || !Array.isArray(chat.messages) || ids.has(chat.id)) throw new Error('Invalid or duplicate chat');
+        if (chat.tags !== undefined
+            && (!Array.isArray(chat.tags) || chat.tags.some(t => typeof t !== 'string'))) {
+            throw new Error('Invalid chat tags');
+        }
+        if (chat.archived !== undefined && typeof chat.archived !== 'boolean') {
+            throw new Error('Invalid chat archived flag');
+        }
         ids.add(chat.id);
     }
     ids.clear();

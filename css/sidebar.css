@@ -347,3 +347,48 @@
     background: var(--sidebar-hover);
     color: var(--text-primary);
 }
+
+/* Tag chips + archived toggle + per-chat tag label */
+.sidebar-tag-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 12px 0;
+}
+
+.sidebar-tag-chip {
+    font: inherit;
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.sidebar-tag-chip:hover,
+.sidebar-tag-chip.active {
+    color: var(--text-primary);
+    border-color: var(--accent);
+}
+
+.sidebar-show-archived {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.chat-tags-label {
+    font-size: 0.68rem;
+    color: var(--text-caption);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 90px;
+}

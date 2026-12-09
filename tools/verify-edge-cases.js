@@ -1837,6 +1837,63 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Chat tags and archive (filter, chips, backup)', async () => {
+    const page = await newPage();
+    try {
+      await subtest('tags filter + archive visibility + backup round trip', async () => {
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          const { emit } = await import('./js/event-bus.js');
+          await db.chats.bulkPut([
+            { id: 'tag-1', title: 'Rust notes', lastModified: 3, tags: ['rust'], messages: [{ role: 'user', content: 'borrow checker' }] },
+            { id: 'tag-2', title: 'Old stuff', lastModified: 2, archived: true, messages: [{ role: 'user', content: 'ancient' }] },
+            { id: 'tag-3', title: 'Plain chat', lastModified: 1, messages: [{ role: 'user', content: 'hi' }] }
+          ]);
+          emit('chats:refresh-needed');
+        });
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.chat-item').length === 2, null, { timeout: 10000 });
+        check(true, 'archived chat hidden by default');
+        const chipText = await page.locator('.sidebar-tag-chip').first().innerText();
+        check(chipText.includes('#rust'), `tag chip rendered (${chipText})`);
+        await page.fill('#sidebar-filter', 'rust');
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.chat-item').length === 1, null, { timeout: 10000 });
+        check((await page.locator('.chat-title').first().innerText()).includes('Rust notes'),
+          'sidebar filter matches by tag');
+        await page.fill('#sidebar-filter', '');
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.chat-item').length === 2, null, { timeout: 10000 });
+        await page.evaluate(() => {
+          const cb = document.getElementById('sidebar-show-archived');
+          cb.checked = true;
+          cb.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await page.waitForFunction(() =>
+          document.querySelectorAll('.chat-item').length === 3, null, { timeout: 10000 });
+        check(true, 'show-archived reveals archived chats');
+        const tags = await page.evaluate(async () => {
+          await window.setChatTags('tag-3', '#Rust, rust, Ideas ,');
+          const { db } = await import('./js/indexeddb-storage.js');
+          return (await db.chats.get('tag-3')).tags;
+        });
+        check(JSON.stringify(tags) === JSON.stringify(['rust', 'ideas']),
+          `tags normalised/deduped (got ${JSON.stringify(tags)})`);
+        const backup = await page.evaluate(async () => {
+          const { createBackup } = await import('./js/backup.js');
+          const parsed = JSON.parse(await createBackup(false));
+          return parsed.chats.map(c => ({ id: c.id, tags: c.tags || null, archived: c.archived || null }));
+        });
+        const b1 = backup.find(c => c.id === 'tag-1');
+        const b2 = backup.find(c => c.id === 'tag-2');
+        check(b1 && JSON.stringify(b1.tags) === JSON.stringify(['rust'])
+          && b2 && b2.archived === true, 'backup preserves tags and archived flag');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Context budget (limit parsing, display, trim)', async () => {
     const page = await newPage();
     try {

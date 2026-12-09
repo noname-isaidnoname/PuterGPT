@@ -177,6 +177,11 @@
 
             <div class="saved-chats-label">Saved Chats</div>
             <input type="text" id="sidebar-filter" placeholder="Filter chats" aria-label="Filter chats">
+            <div id="sidebar-tag-chips" class="sidebar-tag-chips" style="display:none"></div>
+            <label class="sidebar-show-archived">
+                <input type="checkbox" id="sidebar-show-archived">
+                <span>Show archived</span>
+            </label>
             <div id="saved-chats-container" class="saved-chats-list">
                 <!-- Chat items injected here -->
                 <div class="saved-chats-empty">No saved chats yet.</div>
@@ -637,6 +642,14 @@
         <div class="context-item" onclick="handleTogglePinChat()">
             <span class="material-icons-outlined" style="font-size:18px">push_pin</span>
             <span id="context-pin-label">Pin chat</span>
+        </div>
+        <div class="context-item" onclick="handleEditChatTags()">
+            <span class="material-icons-outlined" style="font-size:18px">label</span>
+            Edit tags…
+        </div>
+        <div class="context-item" onclick="handleToggleArchiveChat()">
+            <span class="material-icons-outlined" style="font-size:18px">archive</span>
+            <span id="context-archive-label">Archive chat</span>
         </div>
         <div class="context-item" onclick="handleExportMarkdown()">
             <span class="material-icons-outlined" style="font-size:18px">description</span>

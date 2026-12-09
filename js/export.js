@@ -24,7 +24,11 @@ function jsonBlock(value) {
 
 export function chatToMarkdown(chat) {
     const sections = [`# ${chat.title || 'Untitled Chat'}`];
-    const { title, messages, ...metadata } = chat;
+    const { title, messages, tags, archived, ...metadata } = chat;
+    if (Array.isArray(tags) && tags.length) {
+        sections.push(`Tags: ${tags.filter(t => typeof t === 'string').map(t => `#${t}`).join(' ')}`);
+    }
+    if (archived === true) sections.push('Archived: yes');
     if (Object.keys(metadata).length) sections.push(`## Chat metadata\n\n${jsonBlock(metadata)}`);
     for (const message of messages) {
         const { role, content, toolUses, ...extra } = message;
@@ -92,6 +96,8 @@ async function exportChatAsJson(chatId) {
             // message in `messages` below.
             systemPrompt: typeof chat.systemPrompt === 'string' ? chat.systemPrompt : '',
             generationParams: normalizeGenerationParams(chat.generationParams),
+            ...(Array.isArray(chat.tags) && chat.tags.length ? { tags: chat.tags.filter(t => typeof t === 'string') } : {}),
+            ...(chat.archived === true ? { archived: true } : {}),
             messages: chat.messages
         };
 
@@ -244,7 +250,9 @@ export async function importChatFromJson(jsonData) {
             // Preserve the original starting system prompt for reference.
             // It is NOT used as the active system prompt going forward.
             systemPrompt: typeof jsonData.systemPrompt === 'string' ? jsonData.systemPrompt : '',
-            generationParams: normalizeGenerationParams(jsonData.generationParams)
+            generationParams: normalizeGenerationParams(jsonData.generationParams),
+            ...(Array.isArray(jsonData.tags) ? { tags: jsonData.tags.filter(t => typeof t === 'string') } : {}),
+            ...(jsonData.archived === true ? { archived: true } : {})
         };
 
         setState({

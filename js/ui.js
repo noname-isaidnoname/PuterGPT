@@ -165,6 +165,15 @@ export function showChatContextMenu(e, chatId) {
     hideContextMenu(); // ensure any stale outside-click listener is removed
     contextMenu.classList.add('active');
     document.getElementById('context-pin-label').textContent = 'Pin / unpin chat';
+    const archiveLabel = document.getElementById('context-archive-label');
+    if (archiveLabel) {
+        archiveLabel.textContent = 'Archive chat';
+        db.chats.get(chatId).then(chat => {
+            if (activeContextChatId === chatId && chat) {
+                archiveLabel.textContent = chat.archived ? 'Unarchive chat' : 'Archive chat';
+            }
+        }).catch(() => {});
+    }
 
     // Position menu
     const rect = e.currentTarget.getBoundingClientRect();
@@ -220,6 +229,26 @@ window.handleExportChat = () => {
 
 window.handleTogglePinChat = () => {
     window.toggleChatPin(activeContextChatId);
+    hideContextMenu();
+};
+
+window.handleEditChatTags = async () => {
+    const chat = await db.chats.get(activeContextChatId);
+    hideContextMenu();
+    if (!chat) return;
+    const current = Array.isArray(chat.tags) ? chat.tags.join(', ') : '';
+    createPromptModal({
+        title: 'Edit tags',
+        label: 'Tags, separated by commas',
+        defaultValue: current,
+        placeholder: 'e.g. rust, ideas, homework',
+        confirmLabel: 'Save tags',
+        onConfirm: (value) => window.setChatTags(activeContextChatId, value)
+    });
+};
+
+window.handleToggleArchiveChat = () => {
+    window.toggleChatArchive(activeContextChatId);
     hideContextMenu();
 };
 

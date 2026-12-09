@@ -28,6 +28,23 @@ class SearchEngine {
                     messageIndex: []
                 };
 
+                const tags = Array.isArray(chat.tags)
+                    ? chat.tags.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().toLowerCase())
+                    : [];
+                chatIndex.tags = tags;
+                if (tags.length) {
+                    // Pseudo-message so tag text is searchable/highlightable;
+                    // messageId -1 intentionally jumps nowhere (guarded in UI).
+                    chatIndex.messageIndex.push({
+                        messageId: -1,
+                        role: 'tag',
+                        content: `Tags: ${tags.join(', ')}`,
+                        originalContent: `Tags: ${tags.join(', ')}`,
+                        timestamp: chat.lastModified,
+                        hasImages: false
+                    });
+                }
+
                 chat.messages.forEach((message, messageIndex) => {
                     const content = getMessageText(message);
                     if (content.trim()) {
