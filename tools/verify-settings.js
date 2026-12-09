@@ -3,11 +3,11 @@
 // boot, open via the sidebar button, tab switching, toggles, theme cards,
 // save/discard/close flows. Screenshots via the playwright backend only.
 //
-// Usage: node tools/verify-settings.js [--backend auto|lightpanda|playwright] [--base-url URL] [--screenshot-dir DIR]
+// Usage: node tools/verify-settings.js [--backend auto|lightpanda|playwright] [--base-url URL] [--screenshot-dir DIR] [--shots all|fail|off]
 
-const { run, waitForBoot, openSettings } = require('./lib');
+const { run, waitForBoot, openSettings, waitSettled } = require('./lib');
 
-run('verify-settings', async (page, ctx) => {
+async function verifySettings(page, ctx) {
     const { baseUrl, check } = ctx;
 
     await page.goto(baseUrl + '/');
@@ -28,7 +28,7 @@ run('verify-settings', async (page, ctx) => {
         await page.click(`.settings-tab[data-tab="${tab}"]`);
         await page.waitFor(`document.getElementById('settings-panel-${tab}').classList.contains('active')`);
         check(await page.evaluate("document.querySelector('.settings-tab.active')?.dataset.tab") === tab, `tab switch: ${tab}`);
-        await new Promise(r => setTimeout(r, 300));
+        await waitSettled(page, '#settings-modal');
         await ctx.shot(`settings-${tab}.png`);
     }
 
@@ -55,11 +55,11 @@ run('verify-settings', async (page, ctx) => {
     // Appearance: theme cards apply dark/light
     await page.click('.settings-tab[data-tab="appearance"]');
     await page.click('.theme-card[data-theme-card="dark"]');
-    await new Promise(r => setTimeout(r, 300));
+    await page.waitFor("document.querySelector('.theme-card[data-theme-card=\"dark\"]').classList.contains('active')", 5000);
     check(await page.evaluate("document.querySelector('.theme-card[data-theme-card=\"dark\"]').classList.contains('active')"), 'dark theme card activates');
     await ctx.shot('settings-dark.png');
     await page.click('.theme-card[data-theme-card="light"]');
-    await new Promise(r => setTimeout(r, 300));
+    await page.waitFor("document.querySelector('.theme-card[data-theme-card=\"light\"]').classList.contains('active')", 5000);
     check(await page.evaluate("document.querySelector('.theme-card[data-theme-card=\"light\"]').classList.contains('active')"), 'light theme card activates');
 
     // Token rotation switch flips on click
@@ -90,4 +90,9 @@ run('verify-settings', async (page, ctx) => {
     await page.click('#settings-confirm-modal .btn.danger'); // Discard
     await page.waitFor("!document.getElementById('settings-confirm-modal').classList.contains('active')", 3000);
     check(!(await page.evaluate("document.getElementById('settings-modal').classList.contains('active')")), 'discard closes settings');
-});
+}
+
+if (require.main === module) {
+    run('verify-settings', verifySettings);
+}
+module.exports = { name: 'verify-settings', fn: verifySettings };

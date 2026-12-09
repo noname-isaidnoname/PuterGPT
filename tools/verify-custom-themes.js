@@ -5,9 +5,9 @@
 // a generator-style icon, one has a leading emoji in the name only, one is a
 // legacy theme with neither.
 //
-// Usage: node tools/verify-custom-themes.js [--backend auto|lightpanda|playwright] [--base-url URL] [--screenshot-dir DIR]
+// Usage: node tools/verify-custom-themes.js [--backend auto|lightpanda|playwright] [--base-url URL] [--screenshot-dir DIR] [--shots all|fail|off]
 
-const { run, waitForBoot, openSettings, sleep } = require('./lib');
+const { run, waitForBoot, openSettings, waitSettled } = require('./lib');
 
 const CUSTOM_THEMES = {
     'custom-ocean-1': {
@@ -28,7 +28,7 @@ const CUSTOM_THEMES = {
     }
 };
 
-run('verify-custom-themes', async (page, ctx) => {
+async function verifyCustomThemes(page, ctx) {
     const { baseUrl, check } = ctx;
 
     // Boot once, seed localStorage, reload so bootstrap picks the themes up
@@ -42,7 +42,7 @@ run('verify-custom-themes', async (page, ctx) => {
     await openSettings(page);
     await page.click('.settings-tab[data-tab="appearance"]');
     await page.waitFor("document.getElementById('settings-panel-appearance').classList.contains('active')");
-    await sleep(400);
+    await waitSettled(page, '#settings-modal');
 
     const cards = JSON.parse(await page.evaluate(`JSON.stringify(
         Array.from(document.querySelectorAll('.theme-card')).map(el => ({
@@ -77,7 +77,7 @@ run('verify-custom-themes', async (page, ctx) => {
 
     // Activating a custom card applies its vars and marks it active
     await page.click('.theme-card[data-theme-card="custom-ocean-1"]');
-    await sleep(400);
+    await page.waitFor("getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim() === '#0b2a3a'", 5000);
     check(await page.evaluate(`document.querySelector('.theme-card[data-theme-card="custom-ocean-1"]').classList.contains('active')`), 'custom card activates on click');
     check(await page.evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim()`) === '#0b2a3a', 'custom cssVars applied (--bg-primary)');
     check(await page.evaluate(`getComputedStyle(document.getElementById('delete-theme-btn')).display`) === 'block', 'delete button shown for custom theme');
@@ -96,4 +96,9 @@ run('verify-custom-themes', async (page, ctx) => {
     check(true, 'delete button opens confirm modal');
     await page.evaluate(`(() => { const b = Array.from(document.querySelectorAll('#delete-theme-modal button')).find(x => x.textContent.trim() === 'Cancel'); if (!b) throw new Error('Cancel button not found'); b.click(); })()`);
     await page.waitFor("!document.getElementById('delete-theme-modal').classList.contains('active')", 3000);
-});
+}
+
+if (require.main === module) {
+    run('verify-custom-themes', verifyCustomThemes);
+}
+module.exports = { name: 'verify-custom-themes', fn: verifyCustomThemes };

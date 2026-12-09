@@ -9,7 +9,7 @@
 //
 // Usage: node tools/verify-theme-editor.js [--backend auto|lightpanda|playwright] [--base-url URL]
 
-const { run, waitForBoot, openSettings, sleep } = require('./lib');
+const { run, waitForBoot, openSettings, sleep, waitSettled } = require('./lib');
 
 const CUSTOM_THEMES = {
     'custom-editortest-1': {
@@ -36,7 +36,7 @@ function clickButtonIn(page, containerSelector, text) {
     })()`);
 }
 
-run('verify-theme-editor', async (page, ctx) => {
+async function verifyThemeEditor(page, ctx) {
     const { baseUrl, check } = ctx;
 
     // Seed, reload so bootstrap picks the theme up
@@ -50,7 +50,7 @@ run('verify-theme-editor', async (page, ctx) => {
     await openSettings(page);
     await page.click('.settings-tab[data-tab="appearance"]');
     await page.waitFor("document.getElementById('settings-panel-appearance').classList.contains('active')");
-    await sleep(300);
+    await waitSettled(page, '#settings-modal');
 
     // Edit affordance exists exactly on the custom card
     const editTargets = JSON.parse(await page.evaluate(`JSON.stringify(
@@ -84,12 +84,13 @@ run('verify-theme-editor', async (page, ctx) => {
 
     // ---- Live preview -------------------------------------------------------
     await page.fill('.theme-var-input[data-var="--bg-primary"]', '#222222');
-    await sleep(500);
+    // Live preview is debounced (~300 ms); wait for the value, not the clock.
+    await page.waitFor("document.documentElement.style.getPropertyValue('--bg-primary').trim() === '#222222'", 5000);
     const previewVal = (await page.evaluate(`document.documentElement.style.getPropertyValue('--bg-primary').trim()`)).trim();
     check(previewVal === '#222222', `live preview applies edited color (got "${previewVal}")`);
 
     await page.fill('#theme-editor-name', 'Renamed Theme');
-    await sleep(500);
+    await page.waitFor("document.querySelector('.theme-card[data-theme-card=\"custom-editortest-1\"] .theme-card-name')?.textContent === 'Renamed Theme'", 5000);
     const cardName = await page.evaluate(`document.querySelector('.theme-card[data-theme-card="custom-editortest-1"] .theme-card-name')?.textContent`);
     check(cardName === 'Renamed Theme', `card label updates live (got "${cardName}")`);
 
@@ -99,7 +100,7 @@ run('verify-theme-editor', async (page, ctx) => {
     // ---- Live preview toggle -----------------------------------------------
     // Editor opened while "dark" was active; preview starts ON.
     await page.click('#theme-editor-preview-toggle'); // OFF
-    await sleep(400);
+    await page.waitFor("document.documentElement.style.getPropertyValue('--bg-primary').trim() === '#151518'", 5000);
     const previewOff = JSON.parse(await page.evaluate(`JSON.stringify({
         checked: document.getElementById('theme-editor-preview-toggle').checked,
         bg: document.documentElement.style.getPropertyValue('--bg-primary').trim(),
@@ -111,12 +112,12 @@ run('verify-theme-editor', async (page, ctx) => {
 
     // Edits accumulate but don't touch the app while preview is off
     await page.fill('.theme-var-input[data-var="--bg-primary"]', '#444444');
-    await sleep(500);
+    await sleep(500); // negative assertion: must outlast the ~300 ms preview debounce to prove nothing applied
     const offStill = (await page.evaluate(`document.documentElement.style.getPropertyValue('--bg-primary').trim()`)).trim();
     check(offStill === '#151518', `edits do not apply while preview is off (got "${offStill}")`);
 
     await page.click('#theme-editor-preview-toggle'); // ON
-    await sleep(500);
+    await page.waitFor("document.documentElement.style.getPropertyValue('--bg-primary').trim() === '#444444'", 5000);
     const backOn = JSON.parse(await page.evaluate(`JSON.stringify({
         bg: document.documentElement.style.getPropertyValue('--bg-primary').trim(),
         activeCard: document.querySelector('.theme-card.active')?.dataset.themeCard || null
@@ -159,7 +160,8 @@ run('verify-theme-editor', async (page, ctx) => {
     // Syntax error blocks saving and is reported
     await page.fill('#theme-editor-js-onapply', "themeUtils.addClass('body',");
     await clickButtonIn(page, '#theme-editor-modal .theme-editor-footer', 'Save');
-    await sleep(300);
+    // The blocked-save toast is the settle signal; don't abort the suite if it never lands.
+    await page.waitFor("(document.querySelector('#toast-container')?.textContent || '').includes('syntax error')", 5000).catch(() => {});
     check(await page.evaluate(`document.getElementById('theme-editor-modal').classList.contains('active')`), 'Save is blocked when onApply has a syntax error');
     const toastText = await page.evaluate(`document.querySelector('#toast-container')?.textContent || ''`);
     check(toastText.includes('syntax error'), 'syntax error surfaced via toast');
@@ -180,12 +182,12 @@ run('verify-theme-editor', async (page, ctx) => {
     // Editor opens while the edited theme is active again after the previous
     // save; switch to dark first so "pre-edit theme" is deterministic.
     await page.click('.theme-card[data-theme-card="dark"]');
-    await sleep(400);
+    await page.waitFor("document.querySelector('.theme-card[data-theme-card=\"dark\"]').classList.contains('active')", 5000);
     await page.click('.theme-card-edit');
     await page.waitFor("document.getElementById('theme-editor-modal').classList.contains('active')", 5000);
     await page.fill('.theme-var-input[data-var="--accent"]', '#c0ffee');
     await page.click('#theme-editor-preview-toggle'); // OFF
-    await sleep(300);
+    await page.waitFor("document.querySelector('.theme-card.active')?.dataset.themeCard === 'dark'", 5000);
     const offState = JSON.parse(await page.evaluate(`JSON.stringify({
         activeCard: document.querySelector('.theme-card.active')?.dataset.themeCard || null,
         bg: document.documentElement.style.getPropertyValue('--bg-primary').trim()
@@ -224,7 +226,7 @@ run('verify-theme-editor', async (page, ctx) => {
     // Empty name: modal stays open, nothing created
     await page.fill('#preset-theme-name', '');
     await clickButtonIn(page, '#theme-preset-modal', 'Create');
-    await sleep(300);
+    await sleep(300); // negative assertion: give any erroneous async creation a chance to (not) happen
     check(await page.evaluate(`document.getElementById('theme-preset-modal').classList.contains('active')`), 'empty name keeps the preset modal open');
     check(Object.keys(await readStoredMap(page)).length === themesBefore, 'empty name creates nothing');
 
@@ -251,4 +253,9 @@ run('verify-theme-editor', async (page, ctx) => {
     // Clean up: leave the editor via Cancel (nothing to persist)
     await clickButtonIn(page, '#theme-editor-modal .theme-editor-footer', 'Cancel');
     await page.waitFor("!document.getElementById('theme-editor-modal').classList.contains('active')", 5000);
-});
+}
+
+if (require.main === module) {
+    run('verify-theme-editor', verifyThemeEditor);
+}
+module.exports = { name: 'verify-theme-editor', fn: verifyThemeEditor };

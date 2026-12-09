@@ -14,8 +14,9 @@
 // for sequential.
 // Runs on Playwright only (lightpanda has no route interception).
 //
-// Usage: node tools/verify-edge-cases.js [--base-url URL] [--screenshot-dir DIR] [--only 11[,3,chat...]]
-//   --only selects a subset of the 14 scenarios by 1-based index or name substring
+// Usage: node tools/verify-edge-cases.js [--base-url URL] [--screenshot-dir DIR] [--only 11[,3,chat...]] [--list]
+//   --only selects a subset of the 14 scenarios by 1-based index, stable slug
+//   (see --list), or name substring; --list prints indices + slugs and exits
 //   (comma-separated, e.g. --only 11 or --only "generation flows,chat list"). Run it in
 //   loops with --only for tight iteration on one scenario instead of the whole suite.
 // Exits non-zero on any failed check, console error or page error.
@@ -24,17 +25,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { AsyncLocalStorage } = require('async_hooks');
-const { startStaticServer, loadPlaywright, launchBrowser, sleep, installCdnCache } = require('./lib.js');
-
-const argValue = (name) => {
-  const argv = process.argv.slice(2);
-  const i = argv.indexOf('--' + name);
-  return i !== -1 ? argv[i + 1] : undefined;
-};
-
-const BASE_URL = argValue('base-url') || process.env.BASE_URL;
-const SCREENSHOT_DIR = argValue('screenshot-dir') || process.env.SCREENSHOT_DIR
-  || path.join(os.tmpdir(), 'putergpt-tools');
+const { startStaticServer, loadPlaywright, launchBrowser, sleep, installCdnCache, argValue, hasFlag } = require('./lib.js');
 
 const NDJSON_OK = '{"type":"text","text":"Hi "}\n{"type":"text","text":"there"}\n';
 const NDJSON_ANSWER_A = '{"type":"text","text":"Answer A"}\n';
@@ -54,17 +45,23 @@ const CANNED_MODELS = {
   ],
 };
 
-async function main() {
+// Runs the edge scenarios and returns { code, failures, ms } — never
+// exits. opts: { browser?, baseUrl?, screenshotDir?, only?, concurrency?,
+// scenarioTimeoutMs? }. A shared browser/baseUrl (verify-all's Runtime)
+// is used as-is and left open; standalone runs own and close both.
+async function runEdgeCases(opts = {}) {
+  const SCREENSHOT_DIR = opts.screenshotDir || argValue('screenshot-dir') || process.env.SCREENSHOT_DIR
+    || path.join(os.tmpdir(), 'putergpt-tools');
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
-  const pw = loadPlaywright();
-  if (!pw) {
+  const pw = opts.browser ? null : loadPlaywright();
+  if (!opts.browser && !pw) {
     console.error('[verify-edge-cases] FAIL: playwright package not found (local, global, or npm root -g). See tools/README.md.');
-    process.exit(1);
+    return { code: 1, failures: 1, ms: 0 };
   }
 
   let server = null;
-  let baseUrl = BASE_URL;
+  let baseUrl = opts.baseUrl || argValue('base-url') || process.env.BASE_URL;
   if (!baseUrl) {
     const s = await startStaticServer();
     server = s.server;
@@ -73,7 +70,12 @@ async function main() {
   console.log(`[verify-edge-cases] backend: playwright`);
   console.log(`[verify-edge-cases] base-url: ${baseUrl}`);
 
-  const browser = await launchBrowser(pw);
+  const browser = opts.browser || await launchBrowser(pw);
+  const ownBrowser = !opts.browser;
+  const closeOwned = async () => {
+    if (ownBrowser) { try { await browser.close(); } catch {} }
+    if (server) { server.closeAllConnections?.(); await Promise.race([new Promise(r => server.close(r)), sleep(3000)]).catch(() => {}); }
+  };
   const startedAt = Date.now();
   let failures = 0;
   const consoleErrors = [];
@@ -140,7 +142,6 @@ async function main() {
     } catch (e) {
       let dump = '';
       try { if (diag) dump = ' [diag ' + await diag() + ']'; } catch (diagErr) { dump = ' [diag failed: ' + diagErr.message + ']'; }
-      try { require('fs').appendFileSync('/tmp/opencode/subtest-diag.log', new Date().toISOString() + ' ' + name + ' => ' + (e && e.message ? e.message.split('\n')[0] : e) + ' || ' + dump + '\n'); } catch {}
       check(false, `${name}: unexpected error — ${e && e.message ? e.message : e}${dump}`);
     }
   };
@@ -153,10 +154,14 @@ async function main() {
       viewport: { width: 1280, height: 800 },
       permissions: ['clipboard-read', 'clipboard-write'],
       serviceWorkers: allowServiceWorkers ? 'allow' : 'block',
+      // App honours prefers-reduced-motion: transitions collapse to ~0 ms,
+      // so modal-settle waits don't each cost a 250 ms transition.
+      reducedMotion: 'reduce',
     });
     await installCdnCache(ctx);
     if (init) await ctx.addInitScript(init);
     const page = await ctx.newPage();
+    als.getStore()?.pages?.add(page); // so a scenario timeout can force-close its pages
     page.on('console', m => { if (m.type() === 'error') trackConsoleError(m.text()); });
     page.on('pageerror', e => { trackPageError(String(e)); });
     page.on('dialog', dialog => {
@@ -1767,9 +1772,9 @@ async function main() {
           'settings closed after save');
         // Reopen and close with no further changes: must NOT ask to discard
         await page.click('button.settings-row');
-        await sleep(200);
+        await page.waitForFunction(() => document.getElementById('settings-modal').classList.contains('active'), null, { timeout: 5000 });
         await page.click('.settings-close'); // ×
-        await sleep(200);
+        await page.waitForFunction(() => !document.getElementById('settings-modal').classList.contains('active'), null, { timeout: 5000 }).catch(() => {});
         check(!(await page.evaluate(() => document.getElementById('settings-confirm-modal').classList.contains('active'))),
           'no discard prompt after save + close (originalSettings baseline fix)');
       });
@@ -1779,11 +1784,11 @@ async function main() {
         await page.click('.settings-tab[data-tab="general"]');
         await page.fill('#system-prompt', 'Changed prompt');
         await page.click('.settings-close'); // ×
-        await sleep(200);
+        await page.waitForFunction(() => document.getElementById('settings-confirm-modal').classList.contains('active'), null, { timeout: 5000 }).catch(() => {});
         check(await page.evaluate(() => document.getElementById('settings-confirm-modal').classList.contains('active')),
           'discard prompt shown with unsaved changes');
         await domClick(page, '#settings-confirm-modal .btn.danger'); // Discard
-        await sleep(200);
+        await page.waitForFunction(() => !document.getElementById('settings-confirm-modal').classList.contains('active'), null, { timeout: 5000 }).catch(() => {});
         check(!(await page.evaluate(() => document.getElementById('settings-modal').classList.contains('active'))),
           'discard closes both modals');
       });
@@ -1792,11 +1797,11 @@ async function main() {
         await page.click('button.settings-row');
         await page.click('.settings-tab[data-tab="appearance"]');
         await domClick(page, '[data-theme-card="dark"]');
-        await sleep(200);
+        await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim() === '#151518', null, { timeout: 5000 }).catch(() => {});
         const darkBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim());
         check(darkBg === '#151518', `dark theme applied (--bg-primary=${darkBg})`);
         await domClick(page, '[data-theme-card="light"]');
-        await sleep(200);
+        await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim() === '#ffffff', null, { timeout: 5000 }).catch(() => {});
         const lightBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim());
         check(lightBg === '#ffffff', `light theme restored (--bg-primary=${lightBg})`);
       });
@@ -1825,21 +1830,30 @@ async function main() {
 
 
   // Optional scenario selection: --only takes a comma-separated list of
-  // 1-based indices and/or case-insensitive name substrings, e.g.
+  // 1-based indices, stable slugs, and/or case-insensitive name substrings, e.g.
   //   --only 11                     (just "Generation flows …", index 11)
+  //   --only generation-flows       (stable slug; survives reordering)
   //   --only theme                  (every scenario whose name contains "theme")
   //   --only 11,"chat list"          (indices and substrings mix freely)
-  const ONLY = argValue('only');
+  const slugOf = s => s.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (opts.list || hasFlag('list')) {
+    scenarios.forEach((s, i) => console.log(`  ${i + 1}. ${slugOf(s)} — ${s.name}`));
+    await closeOwned();
+    return { code: 0, failures: 0, ms: Date.now() - startedAt };
+  }
+  const ONLY = opts.only ?? argValue('only');
   if (ONLY) {
     const terms = ONLY.split(',').map(s => s.trim()).filter(Boolean);
     const selected = scenarios.filter((s, i) => terms.some(term => {
       if (/^\d+$/.test(term)) return i + 1 === Number(term);
-      return s.name.toLowerCase().includes(term.toLowerCase());
+      return slugOf(s).includes(term.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+        || s.name.toLowerCase().includes(term.toLowerCase());
     }));
     if (!selected.length) {
       console.error(`[verify-edge-cases] --only matched no scenarios. Available:`);
-      scenarios.forEach((s, i) => console.error(`  ${i + 1}. ${s.name}`));
-      process.exit(1);
+      scenarios.forEach((s, i) => console.error(`  ${i + 1}. ${slugOf(s)} — ${s.name}`));
+      await closeOwned();
+      return { code: 1, failures: 1, ms: Date.now() - startedAt };
     }
     scenarios.length = 0;
     scenarios.push(...selected);
@@ -1848,7 +1862,8 @@ async function main() {
   // Run scenarios concurrently; each gets its own store for output and
   // console/page error attribution. EDGE_CONCURRENCY=1 forces sequential.
   const defaultConcurrency = Math.min(6, Math.max(4, Math.floor((os.availableParallelism?.() || os.cpus().length) * 1.5)));
-  const CONCURRENCY = Math.max(1, parseInt(process.env.EDGE_CONCURRENCY || String(defaultConcurrency), 10) || defaultConcurrency);
+  const CONCURRENCY = Math.max(1, parseInt(opts.concurrency || process.env.EDGE_CONCURRENCY || String(defaultConcurrency), 10) || defaultConcurrency);
+  const SCENARIO_TIMEOUT_MS = Math.max(1000, parseInt(opts.scenarioTimeoutMs || process.env.EDGE_SCENARIO_TIMEOUT_MS || '120000', 10) || 120000);
   console.log(`[verify-edge-cases] running ${scenarios.length} scenario(s), concurrency ${CONCURRENCY}`);
   const results = new Array(scenarios.length);
   let next = 0;
@@ -1856,13 +1871,21 @@ async function main() {
     while (true) {
       const i = next++;
       if (i >= scenarios.length) break;
-      const store = { name: scenarios[i].name, lines: [], failures: 0, consoleErrors: [], pageErrors: [] };
+      const store = { name: scenarios[i].name, lines: [], failures: 0, consoleErrors: [], pageErrors: [], pages: new Set() };
       const t0 = Date.now();
       try {
-        await als.run(store, scenarios[i].fn);
+        let timer;
+        const scenarioP = als.run(store, scenarios[i].fn);
+        scenarioP.catch(() => {}); // race loser after a timeout; swallow its late rejection
+        await Promise.race([
+          scenarioP,
+          new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`scenario timed out after ${SCENARIO_TIMEOUT_MS}ms`)), SCENARIO_TIMEOUT_MS); timer.unref?.(); })
+        ]).finally(() => clearTimeout(timer));
       } catch (e) {
         store.lines.push(`  FAIL exception: ${e && e.message ? e.message : e}`);
         store.failures++;
+        // Force-close this scenario's pages so a hung wait can't hold its worker.
+        for (const p of store.pages) { try { await p.close(); } catch {} }
       }
       store.ms = Date.now() - t0;
       results[i] = store;
@@ -1878,7 +1901,7 @@ async function main() {
     pageErrors.push(...r.pageErrors);
   }
 
-  await browser.close();
+  if (ownBrowser) { try { await browser.close(); } catch {} }
 
   // Any console/page error fails the whole run. Resource 401s are expected:
   // every API scenario mocks api.puter.com with a fake token, which the
@@ -1894,11 +1917,14 @@ async function main() {
     failures++;
   }
 
-  if (server) await new Promise(r => server.close(r));
+  if (server) { server.closeAllConnections?.(); await Promise.race([new Promise(r => server.close(r)), sleep(3000)]).catch(() => {}); }
   console.log(failures === 0
     ? `[verify-edge-cases] PASS (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`
     : `[verify-edge-cases] FAIL (${failures} problem(s))`);
-  process.exit(failures === 0 ? 0 : 1);
+  return { code: failures === 0 ? 0 : 1, failures, ms: Date.now() - startedAt };
 }
 
-main().catch(e => { console.error('[verify-edge-cases] FAILED:', e); process.exit(1); });
+if (require.main === module) {
+  runEdgeCases().then(r => process.exit(r.code)).catch(e => { console.error('[verify-edge-cases] FAILED:', e); process.exit(1); });
+}
+module.exports = { runEdgeCases, name: 'verify-edge-cases' };
