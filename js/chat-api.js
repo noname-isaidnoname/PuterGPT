@@ -58,9 +58,47 @@ function normalizeToolUses(list) {
     return out;
 }
 
-function finalizePartialResponse(aiMsgIndex, fullContent, fullReasoning, originalMessage = null, toolUses = null) {
+function mergeToolUses(...lists) {
+    const seen = new Set();
+    const out = [];
+    for (const list of lists) {
+        for (const u of Array.isArray(list) ? list : []) {
+            if (!u || typeof u.name !== 'string') continue;
+            const key = `${u.name}:${u.label || ''}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({ name: u.name, label: typeof u.label === 'string' ? u.label : '' });
+        }
+    }
+    return out;
+}
+
+function finalizePartialResponse(aiMsgIndex, fullContent, fullReasoning, originalMessage = null, toolUses = null, continuePrefix = null) {
     const keptToolUses = Array.isArray(toolUses) && toolUses.length ? toolUses : null;
     if (originalMessage && aiMsgIndex !== undefined && state.messages[aiMsgIndex]) {
+        if (continuePrefix) {
+            // Continue flow: fullContent/fullReasoning may already be merged
+            // (streaming display) or raw-new (no partial update yet).
+            const mergedContent = fullContent?.startsWith(continuePrefix.content)
+                ? fullContent : continuePrefix.content + (fullContent || '');
+            const mergedReasoning = fullReasoning?.startsWith(continuePrefix.reasoning)
+                ? fullReasoning : continuePrefix.reasoning + (fullReasoning || '');
+            const hasNew = mergedContent !== continuePrefix.content
+                || mergedReasoning !== continuePrefix.reasoning;
+            if (!hasNew) {
+                state.messages[aiMsgIndex] = originalMessage;
+                emit('messages:rerender');
+                return;
+            }
+            const mergedToolUses = mergeToolUses(originalMessage.toolUses, keptToolUses);
+            const response = { role: 'assistant', content: mergedContent, reasoning: mergedReasoning,
+                finishReason: 'length',
+                ...(mergedToolUses.length && { toolUses: mergedToolUses }) };
+            state.messages[aiMsgIndex] = addResponseVariant(originalMessage, response);
+            emit('messages:rerender');
+            emit('chat:save');
+            return;
+        }
         const response = { role: 'assistant', content: fullContent || '[Response not generated]', reasoning: fullReasoning,
             ...(keptToolUses && { toolUses: keptToolUses }) };
         state.messages[aiMsgIndex] = fullContent || fullReasoning
@@ -112,7 +150,7 @@ function settleGeneration() {
     setState({ isGenerating: false, lastOperationId: null, abortController: null });
 }
 
-export async function triggerAssistantResponse({ autoTitle = false, regenerateIndex = null } = {}) {
+export async function triggerAssistantResponse({ autoTitle = false, regenerateIndex = null, continueIndex = null } = {}) {
     if (state.isGenerating) {
         console.warn('Assistant response already in progress, ignoring duplicate request');
         return;
@@ -120,12 +158,24 @@ export async function triggerAssistantResponse({ autoTitle = false, regenerateIn
 
     if (regenerateIndex !== null && (!state.variantsEnabled || regenerateIndex !== state.messages.length - 1
         || state.messages[regenerateIndex]?.role !== 'assistant' || state.messages[regenerateIndex - 1]?.role !== 'user')) return;
+    // Continue is only offered on the last assistant message when the
+    // upstream finish reason said the reply was cut off ('length').
+    const continuing = continueIndex !== null;
+    if (continuing && (continueIndex !== state.messages.length - 1
+        || state.messages[continueIndex]?.role !== 'assistant'
+        || state.messages[continueIndex]?.finishReason !== 'length')) return;
     // Mark synchronously so a re-entrant call in the same tick can't slip through.
     setState({ isGenerating: true });
 
     const ctx = createStreamContext();
     ctx.autoTitle = autoTitle;
-    ctx.originalMessage = regenerateIndex === null ? null : structuredClone(state.messages[regenerateIndex]);
+    ctx.originalMessage = continuing ? structuredClone(state.messages[continueIndex])
+        : regenerateIndex === null ? null : structuredClone(state.messages[regenerateIndex]);
+    ctx.continuePrefix = continuing ? {
+        content: typeof ctx.originalMessage.content === 'string'
+            ? ctx.originalMessage.content : getMessageText(ctx.originalMessage),
+        reasoning: ctx.originalMessage.reasoning || ''
+    } : null;
     ctx.chatId = state.currentChatId;
     ctx.firstUserText = autoTitle ? getMessageText(state.messages[0]).slice(0, 2000) : '';
     // Register immediately so abortAssistantResponse() can finalize even if the
@@ -134,7 +184,7 @@ export async function triggerAssistantResponse({ autoTitle = false, regenerateIn
 
     try {
         const currentModel = state.models.find(m => m.id === state.config.modelId);
-        const { messagesPayload, inputTokens, enableVision, enableWebSearch, omittedForContext } = buildRequestPayload(currentModel, !!ctx.originalMessage);
+        const { messagesPayload, inputTokens, enableVision, enableWebSearch, omittedForContext } = buildRequestPayload(currentModel, !!ctx.originalMessage && !continuing, continuing);
         if (omittedForContext > 0) {
             emit('toast:show', `Context limit: left ${omittedForContext} older message${omittedForContext === 1 ? '' : 's'} out of this request. Your saved chat is unchanged.`, 'warning');
         }
@@ -176,6 +226,10 @@ export async function triggerAssistantResponse({ autoTitle = false, regenerateIn
     }
 }
 
+window.continueResponse = (index) => {
+    triggerAssistantResponse({ continueIndex: index });
+};
+
 function createStreamContext() {
     return {
         aiMsgIndex: undefined,
@@ -186,12 +240,13 @@ function createStreamContext() {
         contentWrapper: null,
         toolUseBlock: null,
         toolUses: [],
+        continuePrefix: null,
         operationId: undefined,
         settled: false
     };
 }
 
-function buildRequestPayload(currentModel, regenerating = false) {
+function buildRequestPayload(currentModel, regenerating = false, continuing = false) {
     const conversation = regenerating ? state.messages.slice(0, -1) : state.messages;
     const lastUserMessage = conversation.filter(m => m.role === 'user').pop();
     const hasImagesForApi = lastUserMessage && lastUserMessage.images && lastUserMessage.images.length > 0;
@@ -204,6 +259,14 @@ function buildRequestPayload(currentModel, regenerating = false) {
         { role: 'system', content: effectiveSystemPrompt() },
         ...conversation.map(({ variants, activeVariant, ...message }) => message)
     ];
+    if (continuing) {
+        // Payload-only instruction: the stored transcript keeps just the
+        // merged assistant message, with no extra user turn.
+        messagesPayload.push({
+            role: 'user',
+            content: 'Continue exactly where you stopped. Do not repeat any text. Output only the continuation.'
+        });
+    }
     let omittedForContext = 0;
     if (isContextTrimEnabled() && currentModel && Number.isFinite(currentModel.contextLimit) && currentModel.contextLimit > 0) {
         const trimmed = trimPayloadToLimit(messagesPayload, currentModel.contextLimit);
@@ -284,11 +347,15 @@ function handlePartialUpdate(ctx, update, operationId) {
     if (typing) typing.remove();
 
     if (update.accumulatedReasoning) {
-        updateReasoningBlock(ctx, update.accumulatedReasoning);
+        updateReasoningBlock(ctx, ctx.continuePrefix
+            ? ctx.continuePrefix.reasoning + update.accumulatedReasoning
+            : update.accumulatedReasoning);
     }
 
     if (update.accumulatedContent !== undefined) {
-        updateContentBlock(ctx, update.accumulatedContent);
+        updateContentBlock(ctx, ctx.continuePrefix
+            ? ctx.continuePrefix.content + update.accumulatedContent
+            : update.accumulatedContent);
     }
 
     emit('ui:scroll-bottom');
@@ -329,24 +396,74 @@ function handleComplete(ctx, final, { inputTokens, currentModel, currentToken, o
     const typing = ctx.contentEl && ctx.contentEl.querySelector('.typing-indicator');
     if (typing) typing.remove();
 
-    const finalContent = final.accumulatedContent || ctx.fullContent;
-    const finalReasoning = final.accumulatedReasoning || ctx.fullReasoning;
-    const toolUses = normalizeToolUses(
+    // Continue: upstream accumulates only the new segment; the stored
+    // response is prefix + segment. ctx.fullContent is already merged by
+    // the streaming display, so use it only as the fallback source.
+    let finalContent, finalReasoning, newContent;
+    if (ctx.continuePrefix) {
+        newContent = final.accumulatedContent
+            || (ctx.fullContent.startsWith(ctx.continuePrefix.content)
+                ? ctx.fullContent.slice(ctx.continuePrefix.content.length) : ctx.fullContent);
+        finalContent = ctx.continuePrefix.content + newContent;
+        const newReasoning = final.accumulatedReasoning
+            || (ctx.fullReasoning.startsWith(ctx.continuePrefix.reasoning)
+                ? ctx.fullReasoning.slice(ctx.continuePrefix.reasoning.length) : ctx.fullReasoning);
+        finalReasoning = ctx.continuePrefix.reasoning + newReasoning;
+    } else {
+        finalContent = final.accumulatedContent || ctx.fullContent;
+        finalReasoning = final.accumulatedReasoning || ctx.fullReasoning;
+        newContent = finalContent;
+    }
+    const freshToolUses = normalizeToolUses(
         Array.isArray(final.accumulatedToolUses) && final.accumulatedToolUses.length
             ? final.accumulatedToolUses : ctx.toolUses);
+    const toolUses = ctx.continuePrefix && ctx.originalMessage
+        ? mergeToolUses(ctx.originalMessage.toolUses, freshToolUses)
+        : freshToolUses;
+    const finishReason = typeof final.finishReason === 'string' && final.finishReason
+        ? final.finishReason : null;
     const msg = state.messages[ctx.aiMsgIndex];
     if (msg && msg.role === 'assistant') {
         msg.content = finalContent;
         msg.reasoning = finalReasoning;
         if (toolUses.length) msg.toolUses = toolUses; else delete msg.toolUses;
+        if (finishReason) msg.finishReason = finishReason; else delete msg.finishReason;
+        if (final.usage && typeof final.usage === 'object') msg.usage = final.usage;
 
-        const outputTokens = estimateTokens(finalContent);
-        msg.cost = calculateMessageCost(inputTokens, outputTokens, currentModel?.costInfo);
+        // Prefer the provider's real token counts when reported; for a
+        // continuation, cost is the sum of both requests' segments.
+        const segOutputTokens = Number.isFinite(final.usage?.completionTokens)
+            ? final.usage.completionTokens : estimateTokens(newContent);
+        const segInputTokens = Number.isFinite(final.usage?.promptTokens)
+            ? final.usage.promptTokens : inputTokens;
+        const segCost = calculateMessageCost(segInputTokens, segOutputTokens, currentModel?.costInfo);
+        if (ctx.continuePrefix && ctx.originalMessage?.cost) {
+            const prev = ctx.originalMessage.cost;
+            const total = (prev.cost || 0) + segCost.cost;
+            msg.cost = {
+                cost: total,
+                formatted: prev.formatted === 'Free' && segCost.formatted === 'Free' ? 'Free' : `$${total.toFixed(6)}`,
+                inputCost: (prev.inputCost || 0) + (segCost.inputCost || 0),
+                outputCost: (prev.outputCost || 0) + (segCost.outputCost || 0),
+                inputTokens: (prev.inputTokens || 0) + (segCost.inputTokens || segInputTokens),
+                outputTokens: (prev.outputTokens || 0) + segOutputTokens
+            };
+        } else {
+            msg.cost = segCost;
+        }
         msg.modelId = currentModel?.id || state.config.modelId;
         if (ctx.originalMessage) {
-            state.messages[ctx.aiMsgIndex] = finalContent || finalReasoning
-                ? addResponseVariant(ctx.originalMessage, msg)
-                : ctx.originalMessage;
+            if (ctx.continuePrefix) {
+                const hasNew = finalContent !== ctx.continuePrefix.content
+                    || finalReasoning !== ctx.continuePrefix.reasoning;
+                state.messages[ctx.aiMsgIndex] = hasNew
+                    ? addResponseVariant(ctx.originalMessage, msg)
+                    : ctx.originalMessage;
+            } else {
+                state.messages[ctx.aiMsgIndex] = finalContent || finalReasoning
+                    ? addResponseVariant(ctx.originalMessage, msg)
+                    : ctx.originalMessage;
+            }
         }
     }
 
@@ -525,12 +642,12 @@ function handleStreamError(ctx, err, { currentToken, operationId }) {
     if (typing) typing.remove();
 
     if (err.name === 'AbortError') {
-        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
+        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses, ctx.continuePrefix);
     } else {
         // Keep any partial answer the user already paid for; otherwise drop
         // the empty placeholder entirely and say what happened.
         if (ctx.fullContent || ctx.fullReasoning || ctx.originalMessage) {
-            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
+            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses, ctx.continuePrefix);
         } else {
             removeEmptyAssistantPlaceholder(ctx.aiMsgIndex);
             emit('messages:rerender');
@@ -555,10 +672,10 @@ function handleOuterStreamError(err, ctx) {
     if (ctx.settled) return;
     ctx.settled = true;
     if (err.name === 'AbortError') {
-        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
+        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses, ctx.continuePrefix);
     } else {
         if (ctx.originalMessage && ctx.aiMsgIndex !== undefined) {
-            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
+            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses, ctx.continuePrefix);
         } else {
             removeEmptyAssistantPlaceholder(ctx.aiMsgIndex);
             emit('messages:rerender');
@@ -587,7 +704,7 @@ export function abortAssistantResponse() {
     // Settle synchronously: keep whatever partial answer we have (or drop the
     // empty placeholder), so the UI never depends on the abort error arriving.
     ctx.settled = true;
-    finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
+    finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses, ctx.continuePrefix);
     settleGeneration();
 
     // Show feedback to user

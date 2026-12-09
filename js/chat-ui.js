@@ -218,6 +218,11 @@ export function renderMessage(index, message, isTyping = false) {
             </div>
             <div class="msg-footer">
                 ${variantControls}
+                ${!isTyping && message.role === 'assistant' && index === state.messages.length - 1 && message.finishReason === 'length' ? `
+                    <button class="action-btn continue" onclick="continueResponse(${index})" title="Continue response" aria-label="Continue response">
+                        <span class="material-icons-outlined">play_arrow</span>
+                    </button>
+                ` : ''}
                 ${!isTyping && ((getMessageText(message) && getMessageText(message).trim().length > 0) || (message.reasoning && message.reasoning.trim().length > 0)) ? `
                     <button class="action-btn edit" onclick="enterEditMode(${index})" title="Edit Message">
                         <span class="material-icons-outlined">edit</span>

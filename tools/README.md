@@ -44,6 +44,7 @@ network failure a stale entry is served rather than failing the run.
 - location: `~/.cache/putergpt-tools/cdn` — override with `PUTERGPT_CDN_CACHE_DIR`
 - TTL: 7 days — override with `PUTERGPT_CDN_CACHE_TTL_MS`
 - clear it by deleting the directory; the next run re-downloads (and re-verifies)
+- after deploying a MyAIUtilities change, its mutable `puterStream.js`/`puterResponse.js` entries can keep serving the *old* build for days despite revalidation — delete those two cache files (named by SHA-256 of the URL) or run once with `PUTERGPT_CDN_CACHE_TTL_MS=0`, otherwise harnesses silently test the stale upstream
 
 The static repo server also sends `Cache-Control: max-age=60` so the reload-heavy
 scenarios don't re-download/re-parse local assets, and caches file contents

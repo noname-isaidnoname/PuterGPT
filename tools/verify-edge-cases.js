@@ -2173,6 +2173,79 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Continue truncated response (finishReason length)', async () => {
+    const bodies = [];
+    let genCalls = 0;
+    const page = await newPage(async route => {
+      const body = route.request().postDataJSON();
+      if (body?.args?.messages?.[0]?.content?.includes('at most six words')) {
+        return route.fulfill({ status: 200, contentType: 'application/x-ndjson',
+          body: '{"type":"text","text":"A Title"}\n' });
+      }
+      bodies.push(body);
+      genCalls++;
+      if (genCalls === 1) {
+        return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body:
+          '{"type":"text","text":"Partial answer "}\n'
+          + '{"finish_reason":"length","usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}\n' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body:
+        '{"type":"text","text":"continues here."}\n'
+        + '{"finish_reason":"stop","usage":{"prompt_tokens":20,"completion_tokens":4,"total_tokens":24}}\n' });
+    });
+    try {
+      await subtest('length finish shows Continue; completing merges into one assistant message', async () => {
+        await seedToken(page);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.settings.put({ key: 'auto_name_chats', value: false });
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, modelId: 'puter:openrouter/google/gemini-2.5-flash' } }));
+        });
+        await sendAndSettle(page, 'write something long');
+        // Footer buttons are opacity-0 until hover, so wait for the node,
+        // not Playwright visibility.
+        await page.waitForFunction(() =>
+          !!document.querySelector('.action-btn.continue'), null, { timeout: 10000 });
+        check(true, 'Continue button appears after a length-truncated reply');
+        const firstState = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          const m = getState().messages.at(-1);
+          return { finishReason: m.finishReason, outTokens: m.cost?.outputTokens };
+        });
+        check(firstState.finishReason === 'length', `finishReason persisted (${firstState.finishReason})`);
+        check(firstState.outTokens === 3, `provider usage used for cost tokens (got ${firstState.outTokens})`);
+        await page.evaluate(() => document.querySelector('.action-btn.continue').click());
+        await page.waitForFunction(() =>
+          document.getElementById('send-btn')?.getAttribute('title') === 'Send message', null, { timeout: 15000 });
+        const after = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          const msgs = getState().messages;
+          return {
+            roles: msgs.map(m => m.role),
+            content: msgs.at(-1)?.content,
+            finishReason: msgs.at(-1)?.finishReason || null,
+            outTokens: msgs.at(-1)?.cost?.outputTokens,
+            continueBtn: !!document.querySelector('.action-btn.continue')
+          };
+        });
+        check(after.roles.join(',') === 'user,assistant',
+          `no extra user turn stored (roles=${after.roles.join(',')})`);
+        check(after.content === 'Partial answer continues here.',
+          `segments merged into one assistant message (got "${after.content}")`);
+        check(after.finishReason === 'stop' && !after.continueBtn, 'button gone after a normal stop');
+        check(after.outTokens === 7, `cost tokens summed across segments (got ${after.outTokens})`);
+        const contBody = bodies.at(-1)?.args?.messages || [];
+        check(contBody.at(-1)?.content?.includes('Continue exactly where you stopped'),
+          'continuation instruction sent in the payload only');
+        check(contBody.at(-2)?.content === 'Partial answer ',
+          'payload includes the partial assistant text before continuing');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Fork and duplicate chats', async () => {
     const page = await newPage();
     try {
