@@ -166,12 +166,12 @@ If `playwright` is installed but `chromium` binary isn't, Don't ask the user whe
 Rules:
 - Never implement directly from `draft/` or `proposed/` without moving to `ongoing/` first — the directory *is* the status tracker.
 - If a plan turns out to be wrong or obsolete mid-flight, say so in the file (a short "Abandoned: <reason>" note) and move it to `done/` anyway, or back to `draft/` if it needs rework. Don't delete plans silently.
-- Multiple files per plan are fine (e.g. `plan.md` + `notes.md`); move them together.
+- Multiple files per plan are fine (e.g. `plan.md` + `plan-notes.md`); move them together.
 - Plans may reference AGENTS.md sections; keep both accurate when either changes.
 
 ## Commit conventions
 
-Short imperative summaries (`redesign: …` is fine). No attribution of tools/models in commit messages or code comments. Only commit what the user asked to be committed or if they simply asked to; the working tree should stay clean of scratch files (no `.fallow/`, `node_modules`, or stray screenshots — none of those belong in this repo). The exception is `screenshots/`: screenshots stored there and referenced by the documentation are part of the repository and may be committed. When in doubt about unrelated changes in the working tree, leave them alone.
+Short imperative summaries (`redesign: …` is fine). No attribution of tools/models in commit messages or code comments without explicit user consent prior. Only commit what the user asked to be committed or if they simply asked to; the working tree should stay clean of scratch files (no `.fallow/`, `node_modules`, or stray screenshots — none of those belong in this repo). The exception is `screenshots/`: screenshots stored there and referenced by the documentation are part of the repository and may be committed. When in doubt about unrelated changes in the working tree, leave them alone.
 
 ## Updating this file
 
