@@ -47,7 +47,14 @@ export async function sendMessage() {
         return;
     }
 
-    const currentToken = await tokenManager.getCurrentToken();
+    let currentToken;
+    try {
+        currentToken = await tokenManager.getCurrentToken();
+    } catch (error) {
+        console.error('Failed to load tokens before sending:', error);
+        emit('toast:show', 'Could not load your tokens. Please try again.', 'error');
+        return;
+    }
     if (!currentToken) {
         openSettings();
         emit('toast:show', "Please add at least one token in Settings!", 'error');

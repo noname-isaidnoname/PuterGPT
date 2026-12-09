@@ -6,7 +6,13 @@ const createStoreImpl = (createState) => {
     if (!Object.is(nextState, state)) {
       const previousState = state;
       state = (replace != null ? replace : typeof nextState !== "object" || nextState === null) ? nextState : Object.assign({}, state, nextState);
-      listeners.forEach((listener) => listener(state, previousState));
+      // Isolate listeners: one throwing subscriber (e.g. syncing a missing
+      // DOM node) must not prevent the remaining subscribers from running
+      // or propagate back into the setState caller mid-update.
+      listeners.forEach((listener) => {
+        try { listener(state, previousState); }
+        catch (error) { console.error('[store] listener threw:', error); }
+      });
     }
   };
   const getState = () => state;

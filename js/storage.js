@@ -105,7 +105,14 @@ export function normalizeTags(input) {
 }
 
 export async function loadSavedChats() {
-    const chats = await getSavedChats();
+    let chats;
+    try {
+        chats = await getSavedChats();
+    } catch (error) {
+        console.error('Failed to load saved chats:', error);
+        if (els.savedChatsContainer) els.savedChatsContainer.textContent = 'Could not load saved chats.';
+        return;
+    }
     els.savedChatsContainer.innerHTML = '';
     
     const query = document.getElementById('sidebar-filter').value.trim().toLocaleLowerCase();
@@ -177,7 +184,16 @@ export async function loadSavedChats() {
 }
 
 window.loadChat = async function(id) {
-    const chat = await db.chats.get(id);
+    let chat;
+    try {
+        chat = await db.chats.get(id);
+    } catch (error) {
+        if (!reportStorageError(error)) {
+            console.error('Failed to load chat:', error);
+            emit('toast:show', 'Failed to load chat', 'error');
+        }
+        return;
+    }
     if (chat) {
         // Stop any in-flight generation so the old stream can't write its
         // result into the chat being loaded.
@@ -187,7 +203,7 @@ window.loadChat = async function(id) {
             pendingChatData: null,
             generationParams: normalizeGenerationParams(chat.generationParams),
             systemPromptOverride: normalizeSystemPromptOverride(chat.systemPromptOverride),
-            messages: chat.messages,
+            messages: Array.isArray(chat.messages) ? chat.messages : [],
             attachedImages: [], attachedFiles: []
         });
         emit('messages:rerender');
@@ -198,7 +214,15 @@ window.loadChat = async function(id) {
 };
 
 window.deleteChat = async function(id) {
-    await db.chats.delete(id);
+    try {
+        await db.chats.delete(id);
+    } catch (error) {
+        if (!reportStorageError(error)) {
+            console.error('Failed to delete chat:', error);
+            emit('toast:show', 'Failed to delete chat', 'error');
+        }
+        return;
+    }
 
     // Rebuild search index when chat is deleted
     emit('search:rebuild');

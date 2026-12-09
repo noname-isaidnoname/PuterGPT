@@ -1,38 +1,81 @@
-import { state, els } from './state.js';
+import { state, els, cssColorToRgb } from './state.js';
 import { themeDefinitions } from './store.js';
 import { emit } from './event-bus.js';
-import { isFreeModel, modelMatchesFilters } from './models.js';
+import { isFreeModel, modelMatchesFilters, populateSelectWithModels, populateModelSelect, loadModels } from './models.js';
 import { reportStorageError } from './indexeddb-storage.js';
+import { CATALOG_VAR_NAMES } from './theme-catalog.js';
 
 // Custom themes storage
 let customThemes = {};
+
+// In-flight theme generation: at most one request, and closing the modal
+// cancels it instead of letting it apply a theme behind the user's back.
+let themeGenerationInFlight = false;
+let themeGenerationAbort = null;
+// A generated theme whose save failed (e.g. storage quota) is kept here so
+// the user can retry the save instead of losing the result entirely.
+let unsavedGeneratedTheme = null;
+
+const THEME_REQUEST_TIMEOUT_MS = 120000;
+const MAX_THEME_JS_LENGTH = 20000;
+const MAX_CSS_VALUE_LENGTH = 500;
+
+// Variables a generated theme must set itself. Everything else in the
+// catalog is optional: missing entries are filled from the matching
+// light/dark built-in (see completeThemeVars), so the model only spends
+// its output budget on the palette instead of all ~111 variables.
+const CORE_CSS_VARS = [
+    '--bg-primary', '--bg-secondary', '--bg-sidebar', '--input-bg',
+    '--text-primary', '--text-secondary', '--text-caption', '--border-color',
+    '--accent', '--accent-hover', '--user-msg-bg', '--ai-msg-bg',
+    '--danger', '--warning', '--success', '--link-color',
+    '--code-bg', '--pre-bg', '--input-focus-border', '--hover-overlay',
+    '--modal-overlay', '--sidebar-hover', '--btn-hover-bg', '--selection-bg'
+];
 
 // Theme generator functions
 window.openThemeGenerator = () => {
     els.themeGeneratorModal.classList.add('active');
     loadThemeModels();
-    els.themePrompt.value = '';
-    els.generateJavaScript.checked = false;
+    // Deliberately keep any prompt the user already typed: closing the
+    // modal by accident should not lose their description.
 };
 
 window.closeThemeGenerator = () => {
     els.themeGeneratorModal.classList.remove('active');
+    if (themeGenerationAbort) themeGenerationAbort.abort();
 };
+
+// Fill the theme picker without losing the user's choice: keep the
+// previous selection when it still exists, otherwise fall back to the
+// chat model (if listed) rather than whatever sorts first.
+function populateThemeModelSelect(models) {
+    const select = els.themeModelSelect;
+    if (!select) return;
+    const previous = select.value;
+    populateSelectWithModels(select, models);
+    const wanted = [previous, state.config?.modelId]
+        .find(id => id && models.some(m => m.id === id));
+    if (wanted) select.value = wanted;
+}
 
 window.refreshThemeModels = async () => {
     try {
-        const { populateSelectWithModels, populateModelSelect, loadModels } = await import('./models.js');
         const { db } = await import('./indexeddb-storage.js');
         const { setState } = await import('./store.js');
 
         // Force a real refetch, like the main Refresh button
         setState({ models: [] });
-        await db.settings.delete('cached_models');
+        try { await db.settings.delete('cached_models'); } catch { /* cache delete is best-effort */ }
         await loadModels();
 
-        populateSelectWithModels(els.themeModelSelect, state.models);
+        populateThemeModelSelect(state.models);
         populateModelSelect(state.models);
-        emit('toast:show', 'Models refreshed', 'success');
+        if (!state.models.length) {
+            emit('toast:show', 'Failed to refresh models — no model list available', 'error');
+        } else {
+            emit('toast:show', 'Models refreshed', 'success');
+        }
     } catch (error) {
         console.error('Failed to refresh theme models:', error);
         emit('toast:show', 'Failed to refresh models', 'error');
@@ -44,13 +87,11 @@ window.refreshThemeModels = async () => {
 // shared model cache every time the generator opened).
 async function loadThemeModels() {
     try {
-        const { populateSelectWithModels, populateModelSelect, loadModels } = await import('./models.js');
-
         if (state.models.length === 0) {
             await loadModels();
         }
 
-        populateSelectWithModels(els.themeModelSelect, state.models);
+        populateThemeModelSelect(state.models);
 
         // Keep the main dropdown in sync in case loadModels() was needed
         populateModelSelect(state.models);
@@ -129,8 +170,11 @@ function safelyParseThemeJson(text) {
         }
     }
     
-    if (endIdx === -1) return null;
-    
+    // No balanced closing brace (truncated stream): salvage whatever
+    // complete key/value pairs arrived instead of giving up entirely.
+    // parseAndValidateTheme decides whether a fragment is usable.
+    if (endIdx === -1) return salvageThemeJson(cleaned);
+
     let jsonStr = cleaned.substring(firstBrace, endIdx);
     
     // Step 3: Sanitize unescaped control characters within string values
@@ -235,83 +279,25 @@ function salvageThemeJson(str) {
     }
 }
 
-// Static metadata describing the application structure — given to the model
-// as context when it generates a new theme. Kept here so it doesn't bloat
-// the generation function.
-const UI_STRUCTURE = {
-    layout: {
-        sidebar: "Left sidebar with navigation, saved chats, settings button",
-        main: "Main chat area with messages container and input area at bottom",
-        modals: "Settings modal, theme generator modal, confirmation modals"
-    },
-    elements: {
-        buttons: ["Primary buttons", "Secondary buttons", "Icon buttons", "Danger buttons"],
-        messages: ["User messages", "AI messages", "Message avatars", "Message content"],
-        inputs: ["Text input area", "File inputs", "Select dropdowns", "Checkboxes"],
-        interactive: ["Hover states", "Focus states", "Loading states", "Tooltips"]
-    },
-    components: {
-        chat: "Message bubbles, typing indicators, scroll areas, image previews",
-        sidebar: "Chat list, new chat button, search toggle, settings access",
-        modals: "Overlay backgrounds, modal containers, form elements, action buttons"
-    }
-};
-
-const CSS_FILE_DESCRIPTIONS = [
-    "base.css - Basic body styles and reset",
-    "sidebar.css - Sidebar layout and navigation styles",
-    "chat.css - Message bubbles and chat container styles",
-    "input.css - Message input area and button styles",
-    "modal.css - Modal overlay and container styles",
-    "animations.css - Transitions and keyframe animations",
-    "ui-elements.css - Buttons, forms, and interactive elements",
-    "responsive.css - Mobile and responsive design styles"
-];
-
-const CSS_FILES_TO_FETCH = ['base', 'sidebar', 'chat', 'input', 'modal', 'animations', 'ui-elements', 'responsive'];
-const CSS_CACHE_KEY = 'css_contents_cache';
-const CSS_CACHE_DURATION = 30 * 60 * 1000;
-
-const REQUIRED_CSS_VARS = [
-    "--bg-primary", "--bg-secondary", "--bg-sidebar",
-    "--text-primary", "--text-secondary", "--border-color",
-    "--input-bg", "--user-msg-bg", "--ai-msg-bg",
-    "--accent", "--accent-hover", "--danger", "--warning",
-    "--btn-hover-bg", "--btn-hover-border", "--btn-primary-hover-bg",
-    "--input-focus-border", "--hover-overlay",
-    "--radius-sm", "--radius-md", "--radius-lg", "--radius-xl",
-    "--font-sans", "--shadow-sm", "--shadow-md",
-    "--user-avatar-bg", "--gradient-start", "--input-border-radius",
-    "--focus-border", "--hover-light", "--danger-hover", "--danger-bg", "--danger-border",
-    "--modal-overlay", "--sidebar-width", "--avatar-size", "--font-mono",
-    "--scrollbar-width", "--scrollbar-width-modal", "--message-border-radius",
-    "--code-bg", "--code-border", "--pre-bg",
-    "--blockquote-bg", "--blockquote-border",
-    "--link-color", "--link-hover",
-    "--table-border", "--table-header-bg", "--table-row-hover",
-    "--scrollbar-track", "--scrollbar-thumb", "--scrollbar-thumb-hover",
-    "--selection-bg", "--loading-spinner", "--typing-indicator",
-    "--sidebar-hover", "--chat-bg-pattern", "--glow-effect",
-    "--transition-speed", "--animation-easing"
-];
-
-const STANDARD_VARS_DOC = REQUIRED_CSS_VARS.map(v => `    "${v}": "string"`).join(',\n');
+// The generation prompt is deliberately small: only the core variables the
+// model must set, plus the names of every other catalog variable it may
+// override. (Previously the prompt embedded every built-in AND custom theme
+// plus the full text of eight CSS files — tens of KB that pushed small
+// models past their output limit mid-JSON, which is why generation failed
+// so often.) Missing catalog variables are filled from a built-in base by
+// completeThemeVars(), so a short response still yields a complete theme.
 
 const JS_ENHANCEMENT_DOC = `
-JAVASCRIPT ENHANCEMENTS:
-- Use themeUtils.addClass(selector, className) to add CSS classes
-- Use themeUtils.removeClass(selector, className) to remove CSS classes
-- Use themeUtils.toggleClass(selector, className) to toggle classes
-- Use themeUtils.addAnimation(selector, animation) to add CSS animations
+JAVASCRIPT EFFECTS (only run while this theme is active):
+- Use themeUtils.addClass(selector, className) / removeClass / toggleClass
+- Use themeUtils.addAnimation(selector, animation)
 - Use themeUtils.setCSSVar(varName, value) to dynamically set CSS variables
-- Use themeUtils.createElement(tag, attributes, text) to create elements
-- Use themeUtils.appendTo(selector, element) to add elements to DOM
-- Use themeUtils.addEventListener(selector, event, handler) for interactions
-- Use themeUtils.storage for persisting theme-specific data
-- Access to Math, Date, JSON, localStorage, sessionStorage for advanced effects`;
+- Use themeUtils.createElement(tag, attributes, text) and themeUtils.appendTo(selector, element)
+- Keep the code short and simple, and make onRemove reverse EVERY change onApply makes`;
 
 // Generate custom theme
 window.generateCustomTheme = async () => {
+    if (themeGenerationInFlight) return;
     const prompt = els.themePrompt.value.trim();
     const generateJS = els.generateJavaScript.checked;
     const selectedModel = els.themeModelSelect.value;
@@ -321,22 +307,80 @@ window.generateCustomTheme = async () => {
     // Use the button by id — event.target may be the inner icon <span>, not the button.
     const generateBtn = document.getElementById('generate-theme-btn');
     const originalText = generateBtn ? generateBtn.innerHTML : '';
+    const abort = new AbortController();
+    themeGenerationAbort = abort;
+    themeGenerationInFlight = true;
+    let generatedTheme = null;
 
     try {
         if (generateBtn) setGenerateButtonBusy(generateBtn);
-        const cssContents = await loadCssContentsForContext();
-        const theme = await requestThemeFromModel({ prompt, selectedModel, generateJS, cssContents });
-        const themeId = await persistCustomTheme(theme);
-        await applyNewTheme(themeId, theme.name);
+        generatedTheme = await requestThemeFromModel({ prompt, selectedModel, generateJS, signal: abort.signal });
+        if (abort.signal.aborted) return; // user closed the modal mid-flight
+        let themeId;
+        try {
+            themeId = await persistCustomTheme(generatedTheme);
+        } catch (error) {
+            // The theme exists but could not be saved (e.g. quota). Keep it
+            // so the user can retry from the toast instead of losing it.
+            unsavedGeneratedTheme = generatedTheme;
+            if (!reportStorageError(error)) {
+                console.error('Generated theme could not be saved:', error);
+                emit('toast:show', 'Theme generated but could not be saved. Retry when you have space.', 'error', {
+                    label: 'Retry save',
+                    onClick: () => retrySaveGeneratedTheme()
+                });
+            } else {
+                emit('toast:show', 'Theme generated. Free up storage, then retry saving it.', 'error', {
+                    label: 'Retry save',
+                    onClick: () => retrySaveGeneratedTheme()
+                });
+            }
+            return;
+        }
+        unsavedGeneratedTheme = null;
+        await applyNewTheme(themeId, generatedTheme.name);
     } catch (error) {
+        if (abort.signal.aborted) {
+            // Closed by the user (closeThemeGenerator aborts) — stay quiet.
+            // A timeout abort is reported by requestThemeFromModel's own
+            // error instead (see timedOut flag there).
+            if (error?.name !== 'TimeoutError') return;
+        }
         if (!reportStorageError(error)) {
             console.error('Theme generation failed:', error);
-            emit('toast:show', `Failed to generate theme: ${error.message}`, 'error');
+            emit('toast:show', friendlyThemeError(error), 'error');
         }
     } finally {
+        themeGenerationInFlight = false;
+        if (themeGenerationAbort === abort) themeGenerationAbort = null;
         if (generateBtn) restoreGenerateButton(generateBtn, originalText);
     }
 };
+
+async function retrySaveGeneratedTheme() {
+    const theme = unsavedGeneratedTheme;
+    if (!theme) return;
+    try {
+        const themeId = await persistCustomTheme(theme);
+        unsavedGeneratedTheme = null;
+        await applyNewTheme(themeId, theme.name);
+    } catch (error) {
+        if (!reportStorageError(error)) {
+            console.error('Retry of generated-theme save failed:', error);
+            emit('toast:show', 'Theme still could not be saved', 'error');
+        }
+    }
+}
+
+function friendlyThemeError(error) {
+    if (error?.name === 'TimeoutError') {
+        return 'Theme generation timed out. Try a faster model or a simpler description.';
+    }
+    if (error?.name === 'TypeError') {
+        return 'Could not reach the AI service. Check your connection and try again.';
+    }
+    return `Failed to generate theme: ${error?.message || error}`;
+}
 
 function validateGenerationInputs(prompt, selectedModel) {
     if (!prompt) {
@@ -360,256 +404,316 @@ function restoreGenerateButton(btn, originalText) {
     btn.disabled = false;
 }
 
-async function loadCssContentsForContext() {
-    const cssContents = {};
-    try {
-        const { db } = await import('./indexeddb-storage.js');
-        await tryLoadFromCache(db, cssContents);
-        if (Object.keys(cssContents).length === 0) {
-            await fetchAllCssFiles(cssContents);
-            await cacheCssContents(db, cssContents);
-        }
-    } catch (error) {
-        console.error('Failed to read CSS files for context:', error);
-        await fallbackToCache(cssContents);
-    }
-    return cssContents;
+function coreVarExamples(baseKey) {
+    const vars = themeDefinitions[baseKey]?.cssVars || {};
+    return JSON.stringify(Object.fromEntries(CORE_CSS_VARS.map(v => [v, vars[v] ?? ''])), null, 2);
 }
 
-async function tryLoadFromCache(db, cssContents) {
-    const cached = await db.settings.get(CSS_CACHE_KEY);
-    if (cached && cached.value) {
-        const { data, timestamp } = cached.value;
-        if (Date.now() - timestamp < CSS_CACHE_DURATION) {
-            copyCachedCssFiles(cssContents, data);
-            console.log('Loaded CSS contents from IndexedDB cache');
-        }
-    }
-}
-
-async function fetchAllCssFiles(cssContents) {
-    for (const fileName of CSS_FILES_TO_FETCH) {
-        cssContents[fileName] = await fetchCssWithRetry(fileName);
-    }
-}
-
-async function fetchCssWithRetry(fileName, maxAttempts = 3) {
-    let delay = 1000;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-            const response = await fetch(`css/${fileName}.css`, {
-                cache: 'no-cache',
-                headers: { 'Cache-Control': 'no-cache' }
-            });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return await response.text();
-        } catch (error) {
-            console.warn(`Attempt ${attempt} failed for ${fileName}.css:`, error.message);
-            if (attempt < maxAttempts) {
-                await new Promise(resolve => setTimeout(resolve, delay));
-                delay *= 2;
-            } else {
-                console.error(`Failed to fetch ${fileName}.css after ${maxAttempts} attempts`);
-                return readCachedCssFallback(fileName);
-            }
-        }
-    }
-}
-
-async function readCachedCssFallback(fileName) {
-    try {
-        const { db } = await import('./indexeddb-storage.js');
-        const cached = await db.settings.get(CSS_CACHE_KEY);
-        if (cached?.value?.data?.[fileName]) {
-            console.log(`Using cached version for ${fileName}.css`);
-            return cached.value.data[fileName];
-        }
-    } catch (e) { /* ignore */ }
-    return '';
-}
-
-async function cacheCssContents(db, cssContents) {
-    if (Object.keys(cssContents).length > 0) {
-        await db.settings.put({
-            key: CSS_CACHE_KEY,
-            value: { data: cssContents, timestamp: Date.now() }
-        });
-        console.log('Cached CSS contents in IndexedDB for future use');
-    }
-}
-
-async function fallbackToCache(cssContents) {
-    try {
-        const { db } = await import('./indexeddb-storage.js');
-        const cached = await db.settings.get(CSS_CACHE_KEY);
-        if (cached?.value?.data) {
-            copyCachedCssFiles(cssContents, cached.value.data);
-            console.log('Using IndexedDB cached CSS contents as fallback');
-        }
-    } catch (cacheError) {
-        console.error('IndexedDB cache fallback also failed:', cacheError);
-    }
-}
-
-// Copy only the known CSS files from the cached object — the cache is
-// trusted, but filtering keeps prototype-polluting keys (__proto__ etc.)
-// from ever entering the context object.
-function copyCachedCssFiles(cssContents, data) {
-    for (const fileName of CSS_FILES_TO_FETCH) {
-        if (data && typeof data[fileName] === 'string') {
-            cssContents[fileName] = data[fileName];
-        }
-    }
-}
-
-function buildSystemPrompt({ prompt, generateJS, cssContents }) {
-    const cssContextStr = Object.entries(cssContents)
-        .map(([fileName, content]) => `\n--- ${fileName}.css ---\n${content}`)
-        .join('\n');
-
-    const jsSection = generateJS ? `- You can create interactive effects with JavaScript${JS_ENHANCEMENT_DOC}` : '';
+function buildSystemPrompt({ prompt, generateJS }) {
+    const otherVars = [...CATALOG_VAR_NAMES].filter(v => !CORE_CSS_VARS.includes(v));
     const jsRequirement = generateJS
         ? `,
   "javascript": {
-    "onApply": "string (JavaScript code for theme application - can add classes, create animations, modify elements)",
-    "onRemove": "string (JavaScript cleanup code - must reverse ALL changes made in onApply)"
+    "onApply": "short JavaScript string (theme effects on apply)",
+    "onRemove": "short JavaScript string (undo EVERYTHING onApply did)"
   }`
         : '';
-    const jsPrinciple = generateJS
-        ? `- If using JavaScript effects, make them enhance rather than distract`
-        : `- Focus on CSS-only theme enhancements (no JavaScript)`;
-    const jsRule = generateJS
-        ? `- If generating JavaScript, ensure proper cleanup in onRemove`
-        : `- Do NOT generate any JavaScript code in your response`;
+    const jsSection = generateJS ? JS_ENHANCEMENT_DOC : '';
 
-    return `You are a creative theme generation expert with full access to customize the entire PuterGPT chat application interface.
+    return `You are a theme designer for the PuterGPT chat app (left sidebar, main chat area, modals, message bubbles, inputs, buttons, code blocks).
 
-CONTEXT:
-1. CURRENT THEMES: Here are the existing theme definitions for reference:
-${JSON.stringify(themeDefinitions, null, 2)}
-
-2. UI STRUCTURE: This is the application layout you're styling:
-${JSON.stringify(UI_STRUCTURE, null, 2)}
-
-3. CSS FILES: These are the stylesheets you can influence:
-${CSS_FILE_DESCRIPTIONS.join('\n')}
-
-4. ACTUAL CSS CONTENTS: Here are the current CSS files for complete context:
-${cssContextStr}
-
-CREATIVE FREEDOM & CAPABILITIES:
-- You can create ANY visual style - from minimal to highly decorative
-- Experiment with gradients, animations, shadows, and modern design trends
-- Consider accessibility, contrast, and user experience
-- You may suggest additional CSS variables beyond the standard set
-- Think about the entire user journey and emotional impact
-${jsSection}
-
-REQUIREMENTS:
-1. Generate a valid JSON object with this structure:
+Respond with ONLY a JSON object, no markdown fences, no other text:
 {
-  "name": "string (creative theme name that captures the essence)",
-  "icon": "string (a single emoji or unicode glyph shown on the theme card, e.g. 🌊, 🌲, 🔥, 🌵, 🎮 — pick one that evokes the theme)",
-  "description": "string (brief description of the theme's mood and style)",
+  "name": "creative theme name",
+  "icon": "exactly one emoji or unicode glyph, e.g. 🌊",
+  "description": "one short sentence about the mood",
   "cssVars": {
-${STANDARD_VARS_DOC}
-    // Optional creative variables (add if your theme needs them)
-    // "--custom-gradient-1": "string",
-    // "--custom-animation-speed": "string",
-    // "--custom-glow-color": "string",
-    // "--custom-pattern-bg": "string"
+${CORE_CSS_VARS.map(v => `    "${v}": "string"`).join(',\n')}
   }${jsRequirement}
 }
 
-DESIGN PRINCIPLES:
-- Create a cohesive visual experience across all components
-- Ensure good contrast ratios for readability
-- Consider how colors work together in different contexts
-- Think about the emotional impact and user comfort
-- Be creative but maintain usability
-${jsPrinciple}
+Rules:
+- Set ALL of those core variables. Values must be valid CSS color/size/font strings with good text contrast.
+- You may also include any of these extra variables if your theme needs them: ${otherVars.join(', ')}
+- Any standard variable you omit is filled in automatically from a matching light/dark base, so do not waste output on variables you are not changing.
+- The "icon" must be exactly one glyph — never words or an HTML entity.
+${jsSection}
+${generateJS ? '- The JavaScript must be syntactically valid and short; keep onRemove an exact mirror of onApply.' : '- Do NOT include any JavaScript.'}
 
-CRITICAL RULES:
-- Respond with ONLY the JSON object, no other text
-- All CSS values must be valid CSS strings (colors, sizes, fonts)
-- Theme name should be creative and descriptive
-- The "icon" field must be exactly one emoji or single unicode glyph — never more than one glyph, never words, never an HTML entity
-${jsRule}
-- Be ambitious - create something unique and memorable!
+Reference values for the core variables in the built-in themes (for format/contrast guidance):
+Dark base: ${coreVarExamples('dark')}
+Light base: ${coreVarExamples('light')}
 
 USER REQUEST: ${prompt}`;
 }
 
-async function requestThemeFromModel({ prompt, selectedModel, generateJS, cssContents }) {
-    const systemPrompt = buildSystemPrompt({ prompt, generateJS, cssContents });
+// Combine the caller's abort signal with a hard timeout. Resolves to a
+// signal that aborts on either; the timeout error is tagged so callers can
+// tell "too slow" apart from "user cancelled".
+function timeoutSignalFor(signal, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+        const error = new Error('Theme generation timed out');
+        error.name = 'TimeoutError';
+        controller.abort(error);
+    }, ms);
+    const onAbort = () => controller.abort(signal.reason);
+    if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+    }
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+        }
+    };
+}
+
+async function requestThemeFromModel({ prompt, selectedModel, generateJS, signal }) {
+    const systemPrompt = buildSystemPrompt({ prompt, generateJS });
     const { tokenManager } = await import('./token-manager.js');
     const apiToken = await tokenManager.getApiToken();
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
 
-    const response = await fetch('https://api.puter.com/drivers/call', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiToken || ''}`,
-            'Accept': '*/*'
-        },
-        body: JSON.stringify({
-            interface: 'puter-chat-completion',
-            driver: 'ai-chat',
-            method: 'complete',
-            args: {
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: `Generate a theme: ${prompt}` }
-                ],
-                model: selectedModel,
-                stream: false
-            }
-        })
+    const body = JSON.stringify({
+        interface: 'puter-chat-completion',
+        driver: 'ai-chat',
+        method: 'complete',
+        args: {
+            messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: `Generate a theme: ${prompt}` }
+            ],
+            model: selectedModel,
+            stream: false
+        }
     });
 
-    if (!response.ok) throw new Error('Failed to generate theme');
-
-    const data = await response.json();
-    const themeRaw = extractThemeContent(data);
-    if (!themeRaw) {
-        throw new Error('No theme generated - AI response was empty');
+    // One retry for transient transport failures (network error, gateway
+    // 502/503/504). Parse/validation failures are never retried blindly:
+    // they would most likely produce the same unusable output.
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const timed = timeoutSignalFor(signal, THEME_REQUEST_TIMEOUT_MS);
+        try {
+            const response = await fetch('https://api.puter.com/drivers/call', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiToken || ''}`,
+                    'Accept': '*/*'
+                },
+                body,
+                signal: timed.signal
+            });
+            if (!response.ok) {
+                const error = new Error(`AI service returned HTTP ${response.status}`);
+                error.status = response.status;
+                if ([502, 503, 504].includes(response.status) && attempt === 1) {
+                    lastError = error;
+                    continue;
+                }
+                if (response.status === 401 || response.status === 403) {
+                    error.message += ' — your token may be missing, expired, or not allowed for this model';
+                }
+                throw error;
+            }
+            let data;
+            try {
+                data = await response.json();
+            } catch {
+                throw new Error('AI service returned an unreadable response');
+            }
+            const themeRaw = extractThemeContent(data);
+            if (!themeRaw) {
+                throw new Error('No theme generated - AI response was empty');
+            }
+            const finishReason = data.result?.finish_reason || data.result?.native_finish_reason;
+            const truncated = finishReason === 'length';
+            try {
+                return parseAndValidateTheme(themeRaw, { generateJS, truncated });
+            } catch (error) {
+                if (truncated && !/output capacity/.test(error.message)) {
+                    throw new Error('This model ran out of output capacity while generating the theme. Please try a different model with larger output limits, or a simpler description.');
+                }
+                throw error;
+            }
+        } catch (error) {
+            if (signal?.aborted) throw error; // user cancelled — never retry
+            const isTimeout = error?.name === 'TimeoutError' || timed.signal.reason?.name === 'TimeoutError';
+            if (isTimeout) {
+                const timeoutError = new Error('Theme generation timed out');
+                timeoutError.name = 'TimeoutError';
+                throw timeoutError;
+            }
+            const transient = error instanceof TypeError
+                || [502, 503, 504].includes(error?.status);
+            if (transient && attempt === 1) {
+                lastError = error;
+                continue;
+            }
+            throw error;
+        } finally {
+            timed.cleanup();
+        }
     }
+    throw lastError || new Error('Failed to generate theme');
+}
 
-    const finishReason = data.result?.finish_reason || data.result?.native_finish_reason;
-    if (finishReason === 'length') {
-        throw new Error('This model ran out of output capacity while generating the theme. Please try switching to a different model with larger output limits.');
+// Model responses arrive in several shapes: a plain string, an array of
+// content parts ({type:'text', text}) from OpenAI-style providers, or a
+// nested message object from the driver wrapper. Normalise all of them to
+// text (or an object, if the provider already decoded the JSON).
+function contentToText(content) {
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+        const parts = content.map(contentToText).filter(Boolean);
+        return parts.length ? parts.join('') : null;
     }
-
-    return parseAndValidateTheme(themeRaw);
+    if (content && typeof content === 'object') {
+        if (typeof content.text === 'string') return content.text;
+        if ('content' in content) return contentToText(content.content);
+        return content;
+    }
+    return null;
 }
 
 function extractThemeContent(data) {
-    return data.result?.message?.content
-        || data.result?.content
-        || data.choices?.[0]?.message?.content
-        || data.message?.content
-        || null;
+    const raw = data?.result?.message?.content
+        ?? data?.result?.content
+        ?? data?.result?.message?.content?.[0]?.text
+        ?? data?.choices?.[0]?.message?.content
+        ?? data?.message?.content
+        ?? data?.result?.text
+        ?? null;
+    return contentToText(raw);
 }
 
-function parseAndValidateTheme(themeRaw) {
-    const theme = safelyParseThemeJson(themeRaw);
-    if (!theme) throw new Error('Invalid JSON response from AI - could not parse theme');
-    if (!theme.name || !theme.cssVars) {
-        throw new Error('Invalid theme structure - missing name or CSS variables');
+function sanitizeCssVars(rawVars) {
+    const cssVars = {};
+    if (!rawVars || typeof rawVars !== 'object' || Array.isArray(rawVars)) return cssVars;
+    for (const [key, value] of Object.entries(rawVars)) {
+        if (!/^--[A-Za-z0-9_-]+$/.test(key)) continue;
+        if (typeof value !== 'string' && typeof value !== 'number') continue;
+        const text = String(value).trim().slice(0, MAX_CSS_VALUE_LENGTH);
+        if (!text) continue;
+        // Values that can never be legitimate theme colors/sizes; dropping
+        // them keeps a confused model from smuggling script URLs into CSS.
+        if (/expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding/i.test(text)) continue;
+        cssVars[key] = text;
     }
-    // Icon must be a single glyph — drop it otherwise (card falls back to a default)
-    if (typeof theme.icon === 'string') {
-        const trimmed = theme.icon.trim();
+    return cssVars;
+}
+
+// Fill every catalog variable the model did not set from the built-in base
+// that best matches the generated background, so a sparse (but valid)
+// response still produces a complete, readable theme instead of a hybrid
+// that falls back to the dark :root defaults in index.html.
+function completeThemeVars(cssVars) {
+    const rgb = cssColorToRgb(cssVars['--bg-primary']);
+    const brightness = rgb ? (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255 : 0;
+    const base = brightness > 0.6 ? themeDefinitions.light : themeDefinitions.dark;
+    const completed = { ...(base?.cssVars || {}) };
+    for (const name of Object.keys(cssVars)) {
+        if (name !== '__proto__') completed[name] = cssVars[name];
+    }
+    return completed;
+}
+
+function compileThemeJs(code) {
+    try {
+        new Function(
+            'document', 'window', 'console', 'setTimeout', 'setInterval', 'clearInterval', 'clearTimeout',
+            'themeUtils', 'Math', 'Date', 'JSON', 'localStorage', 'sessionStorage',
+            `"use strict";\n${code}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function sanitizeThemeJavascript(raw, generateJS) {
+    // JavaScript only runs when the user explicitly asked for it; a model
+    // that included effects unprompted does not get to run them.
+    if (!generateJS || !raw || typeof raw !== 'object') return undefined;
+    const onApply = typeof raw.onApply === 'string' ? raw.onApply.slice(0, MAX_THEME_JS_LENGTH) : '';
+    const onRemove = typeof raw.onRemove === 'string' ? raw.onRemove.slice(0, MAX_THEME_JS_LENGTH) : '';
+    if (!onApply.trim() && !onRemove.trim()) return undefined;
+    // Broken effects would error on every theme switch — drop the JS and
+    // keep the (usable) CSS theme rather than failing the whole generation.
+    if ((onApply.trim() && !compileThemeJs(onApply)) || (onRemove.trim() && !compileThemeJs(onRemove))) {
+        console.warn('Generated theme JavaScript did not compile; saving the theme without effects');
+        return undefined;
+    }
+    return { onApply, onRemove };
+}
+
+function singleGlyphIcon(rawIcon) {
+    if (typeof rawIcon !== 'string') return undefined;
+    const trimmed = rawIcon.trim();
+    if (!trimmed) return undefined;
+    try {
         const glyphs = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(trimmed)];
-        theme.icon = (trimmed && glyphs.length === 1) ? trimmed : undefined;
-    } else {
-        theme.icon = undefined;
+        return glyphs.length === 1 ? trimmed : undefined;
+    } catch {
+        // Intl.Segmenter unavailable (older browser): accept only a short
+        // single-code-point string rather than failing the theme.
+        return [...trimmed].length === 1 ? trimmed : undefined;
     }
-    return theme;
+}
+
+function parseAndValidateTheme(themeRaw, { generateJS = true, truncated = false } = {}) {
+    const theme = (themeRaw && typeof themeRaw === 'object')
+        ? themeRaw
+        : safelyParseThemeJson(themeRaw);
+    if (!theme || typeof theme !== 'object' || Array.isArray(theme)) {
+        throw new Error('Invalid JSON response from AI - could not parse theme');
+    }
+    const name = typeof theme.name === 'string'
+        ? theme.name.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+    if (!name) throw new Error('Invalid theme structure - missing name');
+
+    const cssVars = sanitizeCssVars(theme.cssVars);
+    if (Object.keys(cssVars).length === 0) {
+        throw new Error('Invalid theme structure - no usable CSS variables');
+    }
+    if (truncated && !cssVars['--bg-primary'] && !cssVars['--text-primary'] && !cssVars['--accent']) {
+        // Salvaged fragments without a palette anchor are not a theme.
+        throw new Error('This model ran out of output capacity while generating the theme. Please try a different model with larger output limits, or a simpler description.');
+    }
+
+    const clean = {
+        name,
+        cssVars: completeThemeVars(cssVars)
+    };
+    const icon = singleGlyphIcon(theme.icon);
+    if (icon) clean.icon = icon;
+    if (typeof theme.description === 'string' && theme.description.trim()) {
+        clean.description = theme.description.trim().slice(0, 300);
+    }
+    const javascript = sanitizeThemeJavascript(theme.javascript, generateJS);
+    if (javascript) clean.javascript = javascript;
+    return clean;
 }
 
 function generateCustomThemeId() {
     return `custom-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+}
+
+// Parse the localStorage theme map tolerantly: a corrupt/non-object value
+// (partial write, older format, hand-edited storage) must not lose the
+// theme being saved — fall back to the module's last-known-good map.
+function parseStoredCustomThemes(raw) {
+    try {
+        const parsed = raw === null ? {} : JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a theme map');
+        return parsed;
+    } catch {
+        return { ...customThemes };
+    }
 }
 
 export async function persistCustomTheme(theme) {
@@ -618,7 +722,7 @@ export async function persistCustomTheme(theme) {
     // Re-read localStorage to get the latest state (a theme may have been
     // deleted since page load).
     const previous = localStorage.getItem('customThemes');
-    const currentCustomThemes = JSON.parse(previous || '{}');
+    const currentCustomThemes = parseStoredCustomThemes(previous);
     currentCustomThemes[themeId] = theme;
     const { db } = await import('./indexeddb-storage.js');
     let localChanged = false;
@@ -644,14 +748,7 @@ export async function persistCustomTheme(theme) {
 // dual-store write (localStorage + IndexedDB) with rollback on failure.
 export async function updateCustomTheme(themeId, theme) {
     const previous = localStorage.getItem('customThemes');
-    let map;
-    try {
-        map = JSON.parse(previous || '{}');
-        if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
-    } catch {
-        // Corrupt local copy — fall back to the module's last-known map
-        map = { ...customThemes };
-    }
+    const map = parseStoredCustomThemes(previous);
     map[themeId] = theme;
     const { db } = await import('./indexeddb-storage.js');
     let localChanged = false;
@@ -678,13 +775,50 @@ async function applyNewTheme(themeId, themeName) {
     // Switch to the new theme (triggers applyTheme + card sync via subscription)
     const { setState } = await import('./store.js');
     setState((s) => ({ config: { ...s.config, theme: themeId } }));
-    await db.settings.put({ key: 'theme', value: themeId });
+    // The theme itself is already persisted; failing to remember it as the
+    // active selection must not turn a successful generation into an error
+    // (and tempt a duplicate on retry).
+    let selectionSaved = true;
+    try {
+        await db.settings.put({ key: 'theme', value: themeId });
+    } catch (error) {
+        selectionSaved = false;
+        console.error('Created theme but could not save it as the active theme:', error);
+    }
 
     const { renderThemeCards } = await import('./theme-ui.js');
     renderThemeCards();
     closeThemeGenerator();
 
-    emit('toast:show', `Custom theme "${themeName}" created and applied!`, 'success');
+    if (selectionSaved) {
+        emit('toast:show', `Custom theme "${themeName}" created and applied!`, 'success');
+    } else {
+        emit('toast:show', `Custom theme "${themeName}" created and applied — but the choice could not be saved for next visit.`, 'warning');
+    }
+}
+
+// A stored theme with malformed fields (non-string name/cssVars values,
+// malformed javascript) must not break applyTheme()/renderThemeCards() for
+// every other theme. Sanitise only the in-memory definition copy — the
+// stored maps are left untouched, so backup export still sees (and rejects)
+// genuinely invalid stored data instead of silently rewriting it.
+function sanitizeStoredThemeForDefinitions(id, theme) {
+    if (!theme || typeof theme !== 'object' || Array.isArray(theme)) return null;
+    const clean = {
+        name: typeof theme.name === 'string' && theme.name.trim() ? theme.name : id,
+        cssVars: sanitizeCssVars(theme.cssVars)
+    };
+    const icon = singleGlyphIcon(theme.icon);
+    if (icon) clean.icon = icon;
+    else if (typeof theme.icon === 'string' && theme.icon) clean.icon = theme.icon.slice(0, 16);
+    if (typeof theme.description === 'string' && theme.description) clean.description = theme.description.slice(0, 300);
+    if (theme.javascript && typeof theme.javascript === 'object' && !Array.isArray(theme.javascript)) {
+        clean.javascript = {
+            onApply: typeof theme.javascript.onApply === 'string' ? theme.javascript.onApply : '',
+            onRemove: typeof theme.javascript.onRemove === 'string' ? theme.javascript.onRemove : ''
+        };
+    }
+    return clean;
 }
 
 // Load custom themes on startup
@@ -722,6 +856,7 @@ export async function loadCustomThemes() {
         customThemes = localThemes && typeof localThemes === 'object' && !Array.isArray(localThemes) ? localThemes : {};
     }
     Object.entries(customThemes).forEach(([id, theme]) => {
-        themeDefinitions[id] = theme;
+        const clean = sanitizeStoredThemeForDefinitions(id, theme);
+        if (clean) themeDefinitions[id] = clean;
     });
 }

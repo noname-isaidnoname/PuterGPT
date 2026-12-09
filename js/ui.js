@@ -371,12 +371,22 @@ window.discardChangesAndClose = async () => {
     resetSettingsToOriginal();
     // Also clear IndexedDB settings to ensure changes are not persisted
     const currentState = getState();
-    await db.settings.put({ key: 'system_prompt', value: currentState.originalSettings.systemPrompt });
-    await db.settings.put({ key: 'model', value: currentState.originalSettings.modelId });
-    await db.settings.put({ key: 'auto_scroll', value: currentState.originalSettings.autoScroll });
-    await db.settings.put({ key: 'token_rotation', value: currentState.originalSettings.tokenRotation });
-    await db.settings.put({ key: 'enable_web_search', value: currentState.originalSettings.enableWebSearch });
-    await db.settings.put({ key: 'theme', value: currentState.originalSettings.theme });
+    try {
+        await db.settings.put({ key: 'system_prompt', value: currentState.originalSettings.systemPrompt });
+        await db.settings.put({ key: 'model', value: currentState.originalSettings.modelId });
+        await db.settings.put({ key: 'auto_scroll', value: currentState.originalSettings.autoScroll });
+        await db.settings.put({ key: 'token_rotation', value: currentState.originalSettings.tokenRotation });
+        await db.settings.put({ key: 'enable_web_search', value: currentState.originalSettings.enableWebSearch });
+        await db.settings.put({ key: 'theme', value: currentState.originalSettings.theme });
+    } catch (error) {
+        // Keep the dialogs open so the user can retry instead of believing
+        // the discard persisted when it may not have.
+        if (!reportStorageError(error)) {
+            console.error('Failed to persist discarded settings:', error);
+            showToast('Could not save discarded settings — please try again', 'error');
+        }
+        return;
+    }
     
     // Restore the original theme in state so cards/UI stay in sync
     setState((state) => ({
@@ -405,10 +415,21 @@ window.saveSettings = async () => {
         config: { ...state.config, ...configUpdates }
     }));
 
-    await db.settings.put({ key: 'system_prompt', value: configUpdates.systemPrompt });
-    await db.settings.put({ key: 'model', value: configUpdates.modelId });
-    await db.settings.put({ key: 'auto_scroll', value: configUpdates.autoScroll });
-    await db.settings.put({ key: 'enable_web_search', value: configUpdates.enableWebSearch });
+    // Persist before treating this as the new baseline: if a write fails,
+    // keep the modal open and say so, rather than claiming "Settings saved"
+    // for values that will revert on reload.
+    try {
+        await db.settings.put({ key: 'system_prompt', value: configUpdates.systemPrompt });
+        await db.settings.put({ key: 'model', value: configUpdates.modelId });
+        await db.settings.put({ key: 'auto_scroll', value: configUpdates.autoScroll });
+        await db.settings.put({ key: 'enable_web_search', value: configUpdates.enableWebSearch });
+    } catch (error) {
+        if (!reportStorageError(error)) {
+            console.error('Failed to save settings:', error);
+            showToast('Could not save settings — please try again', 'error');
+        }
+        return;
+    }
 
     // Saved = new baseline. Otherwise "Discard Changes?" fires on the next
     // close even though everything was persisted.

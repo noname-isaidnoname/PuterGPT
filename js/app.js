@@ -30,68 +30,111 @@ import { emit } from './event-bus.js';
 
 // Main Application Initialization
 installDialogGuard();
+
+// A failed non-critical boot step (snippets, token UI, chat list, models…)
+// must never leave the app dead: log it, continue with the rest, and always
+// reach initializeWelcomeMode() — that class is the "app booted" marker the
+// whole UI depends on.
+async function safeStep(name, fn) {
+    try {
+        return await fn();
+    } catch (error) {
+        console.error(`Startup step "${name}" failed:`, error);
+        return undefined;
+    }
+}
+
+let welcomeModeInitialized = false;
+function ensureWelcomeMode() {
+    if (welcomeModeInitialized) return;
+    welcomeModeInitialized = true;
+    initializeWelcomeMode();
+}
+
 window.addEventListener('load', async () => {
-    await bootstrap();
+    try {
+        await bootstrap();
+    } catch (error) {
+        console.error('PuterGPT failed to start:', error);
+        emit('toast:show', 'PuterGPT hit a problem while starting. Some features may not work — try reloading.', 'error');
+        ensureWelcomeMode();
+    }
 });
 
 async function bootstrap() {
-    initializeGenerationParams();
-    initializeVoiceInput();
-    initializeShortcuts();
-    initializeDataStats();
-    initializeContextBudget();
-    initializeChatSystemPrompt();
-    initializeDrafts();
-    await initializeSnippets();
-    initializeThemeShare();
-    // Perform migration if needed
-    await migrateFromLocalStorage();
-    await bootstrapThemes();
-    await import('./state.js').then(m => m.loadSettingsFromDB());
-    const variantToggle = document.getElementById('enable-variants');
-    variantToggle.checked = (await db.settings.get('enable_variants'))?.value === true;
-    setState({ variantsEnabled: variantToggle.checked });
-    variantToggle.addEventListener('change', async () => {
-        try {
-            await db.settings.put({ key: 'enable_variants', value: variantToggle.checked });
+    try {
+        initializeGenerationParams();
+        initializeVoiceInput();
+        initializeShortcuts();
+        initializeDataStats();
+        initializeContextBudget();
+        initializeChatSystemPrompt();
+        initializeDrafts();
+        await safeStep('snippets', () => initializeSnippets());
+        initializeThemeShare();
+        // Perform migration if needed
+        await safeStep('legacy storage migration', () => migrateFromLocalStorage());
+        await safeStep('theme bootstrap', () => bootstrapThemes());
+        await safeStep('settings load', () => import('./state.js').then(m => m.loadSettingsFromDB()));
+
+        const variantToggle = document.getElementById('enable-variants');
+        if (variantToggle) {
+            const savedVariants = await safeStep('variants setting load', () => db.settings.get('enable_variants'));
+            variantToggle.checked = savedVariants?.value === true;
             setState({ variantsEnabled: variantToggle.checked });
-            emit('messages:rerender');
-        } catch (error) {
-            variantToggle.checked = !variantToggle.checked;
-            emit('toast:show', 'Could not save response variants setting', 'error');
+            variantToggle.addEventListener('change', async () => {
+                try {
+                    await db.settings.put({ key: 'enable_variants', value: variantToggle.checked });
+                    setState({ variantsEnabled: variantToggle.checked });
+                    emit('messages:rerender');
+                } catch (error) {
+                    variantToggle.checked = !variantToggle.checked;
+                    emit('toast:show', 'Could not save response variants setting', 'error');
+                }
+            });
+            subscribe((next, previous) => {
+                if (next.isGenerating !== previous.isGenerating) variantToggle.disabled = next.isGenerating;
+            });
         }
-    });
-    subscribe((next, previous) => {
-        if (next.isGenerating !== previous.isGenerating) variantToggle.disabled = next.isGenerating;
-    });
-    const autoName = document.getElementById('auto-name-chats');
-    autoName.checked = (await db.settings.get('auto_name_chats'))?.value !== false;
-    autoName.addEventListener('change', async () => {
-        try {
-            await db.settings.put({ key: 'auto_name_chats', value: autoName.checked });
-        } catch (error) {
-            autoName.checked = !autoName.checked;
-            emit('toast:show', 'Could not save auto-name setting', 'error');
+
+        const autoName = document.getElementById('auto-name-chats');
+        if (autoName) {
+            const savedAutoName = await safeStep('auto-name setting load', () => db.settings.get('auto_name_chats'));
+            autoName.checked = savedAutoName?.value !== false;
+            autoName.addEventListener('change', async () => {
+                try {
+                    await db.settings.put({ key: 'auto_name_chats', value: autoName.checked });
+                } catch (error) {
+                    autoName.checked = !autoName.checked;
+                    emit('toast:show', 'Could not save auto-name setting', 'error');
+                }
+            });
         }
-    });
-    await initializeTokenManagement();
-    renderThemeCards();
 
-    wireReactiveSubscriptions();
-    restoreConfigUI();
+        await safeStep('token management', () => initializeTokenManagement());
+        renderThemeCards();
 
-    // Load Chats and Models
-    await loadSavedChats();
-    await loadModels();
+        wireReactiveSubscriptions();
+        restoreConfigUI();
 
-    initializeImageHandling();
-    initializeImportHandling();
-    initializeEventListeners();
-    initializeWelcomeMode();
-    registerPWA();
+        // Load Chats and Models
+        await safeStep('saved chats', () => loadSavedChats());
+        await safeStep('models', () => loadModels());
+
+        safeStep('image handling', () => initializeImageHandling());
+        initializeImportHandling();
+        initializeEventListeners();
+    } finally {
+        // Even if a step above threw unexpectedly, the app shell must come
+        // up (welcome mode) so the user is not left on a dead page.
+        ensureWelcomeMode();
+        try { registerPWA(); } catch (error) { console.error('PWA registration failed:', error); }
+    }
 
     // Check for shared chat URL
-    import('./export.js').then(m => m.loadSharedChat());
+    import('./export.js').then(m => m.loadSharedChat()).catch(error => {
+        console.error('Failed to check shared chat URL:', error);
+    });
 }
 
 async function bootstrapThemes() {
@@ -172,19 +215,40 @@ function initializeEventListeners() {
     });
 
     els.modelSelect.addEventListener('change', async (e) => {
+        const previousModelId = state.config.modelId;
         setState((state) => ({
             config: { ...state.config, modelId: e.target.value }
         }));
-        await db.settings.put({ key: 'model', value: e.target.value });
+        try {
+            await db.settings.put({ key: 'model', value: e.target.value });
+        } catch (error) {
+            console.error('Failed to save model selection:', error);
+            setState((state) => ({
+                config: { ...state.config, modelId: previousModelId }
+            }));
+            if (els.modelSelect) els.modelSelect.value = previousModelId;
+            emit('toast:show', 'Could not save model selection', 'error');
+            return;
+        }
         await recordRecentModel(e.target.value);
         filterModels();
     });
 
     els.systemPrompt.addEventListener('change', async (e) => {
+        const previousPrompt = state.config.systemPrompt;
         setState((state) => ({
             config: { ...state.config, systemPrompt: e.target.value }
         }));
-        await db.settings.put({ key: 'system_prompt', value: e.target.value });
+        try {
+            await db.settings.put({ key: 'system_prompt', value: e.target.value });
+        } catch (error) {
+            console.error('Failed to save system prompt:', error);
+            setState((state) => ({
+                config: { ...state.config, systemPrompt: previousPrompt }
+            }));
+            if (els.systemPrompt) els.systemPrompt.value = previousPrompt;
+            emit('toast:show', 'Could not save system prompt', 'error');
+        }
     });
 
     if (els.enableWebSearch) {
@@ -200,16 +264,24 @@ function initializeEventListeners() {
 }
 
 async function persistEnableWebSearch(e) {
+    const previous = state.config.enableWebSearch;
     setState((state) => ({
         config: { ...state.config, enableWebSearch: e.target.checked }
     }));
-    await db.settings.put({ key: 'enable_web_search', value: e.target.checked });
+    try {
+        await db.settings.put({ key: 'enable_web_search', value: e.target.checked });
+    } catch (error) {
+        console.error('Failed to save web search setting:', error);
+        setState((state) => ({
+            config: { ...state.config, enableWebSearch: previous }
+        }));
+        if (els.enableWebSearch) els.enableWebSearch.checked = previous;
+        emit('toast:show', 'Could not save web search setting', 'error');
+    }
 }
 
 function callFilterThemeModels() {
-    if (typeof filterThemeModels === 'function') {
-        filterThemeModels();
-    }
+    window.filterThemeModels?.();
 }
 
 // Make sendMessage available globally for the HTML onclick

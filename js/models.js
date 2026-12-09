@@ -104,8 +104,15 @@ export async function loadModels() {
     await loadModelPreferences();
     if(state.models.length > 0) return;
 
-    // Try to load from cache in IndexedDB first
-    const cachedModels = await db.settings.get('cached_models');
+    // Try to load from cache in IndexedDB first. A storage failure here
+    // (private mode, blocked IDB, …) must not abort model loading — treat
+    // it as a cache miss and let the network/fallback path run.
+    let cachedModels = null;
+    try {
+        cachedModels = await db.settings.get('cached_models');
+    } catch (error) {
+        console.warn('Could not read cached models:', error);
+    }
     if (cachedModels && Array.isArray(cachedModels.value) && cachedModels.value.length > 0) {
         setState({ models: cachedModels.value });
         populateModelSelect(cachedModels.value);
@@ -118,7 +125,8 @@ export async function loadModels() {
         const models = await fetchPuterModelsWithRetry();
         if (models && models.length > 0) {
             setState({ models });
-            await db.settings.put({ key: 'cached_models', value: models });
+            try { await db.settings.put({ key: 'cached_models', value: models }); }
+            catch (error) { console.warn('Fetched models but could not cache them:', error); }
             populateModelSelect(models);
         } else {
             const fallback = [
@@ -469,8 +477,29 @@ export function updateCostDisplay() {
 }
 
 window.refreshModels = async () => {
+    const previousModels = state.models;
+    const previousSelection = els.modelSelect?.value || state.config.modelId;
     setState({ models: [] });
-    await db.settings.delete('cached_models');
-    await loadModels();
-    emit('toast:show', "Models refreshed");
+    try {
+        await db.settings.delete('cached_models');
+    } catch { /* deleting the cache is best-effort; loadModels refetches anyway */ }
+    try {
+        await loadModels();
+    } catch (error) {
+        console.error('Failed to refresh models:', error);
+    }
+    if (!state.models.length && previousModels.length) {
+        // Never leave the picker empty because a refresh failed.
+        setState({ models: previousModels });
+        populateModelSelect(previousModels);
+        if (previousSelection && els.modelSelect) els.modelSelect.value = previousSelection;
+        emit('toast:show', 'Could not refresh models — keeping the previous list', 'error');
+        return;
+    }
+    if (previousSelection && els.modelSelect
+        && ![...els.modelSelect.options].some(o => o.value === previousSelection)
+        && state.models.some(m => m.id === previousSelection)) {
+        els.modelSelect.value = previousSelection;
+    }
+    emit('toast:show', state.models.length ? 'Models refreshed' : 'Could not refresh models', state.models.length ? 'success' : 'error');
 };

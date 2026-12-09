@@ -96,6 +96,7 @@ function themeIsDark(themeConfig) {
 
 // Enhanced Safe JavaScript execution for themes
 export function executeThemeJS(code, themeName, hookName) {
+    if (typeof code !== 'string') return;
     try {
         // Create a more powerful but safe execution context
         const themeUtils = {
@@ -247,11 +248,18 @@ export function applyTheme(theme) {
             : (isDark ? '#151518' : '#ffffff');
     }
 
-    // Apply CSS variables
-    Object.entries(themeConfig.cssVars).forEach(([property, value]) => {
-        root.style.setProperty(property, value);
+    // Apply CSS variables. A malformed stored theme (missing/non-object
+    // cssVars, non-string values) must not throw here and take down every
+    // state subscriber with it — skip anything unusable.
+    const cssVars = (themeConfig.cssVars && typeof themeConfig.cssVars === 'object' && !Array.isArray(themeConfig.cssVars))
+        ? themeConfig.cssVars : {};
+    const appliedVars = [];
+    Object.entries(cssVars).forEach(([property, value]) => {
+        if (typeof value !== 'string' && typeof value !== 'number') return;
+        root.style.setProperty(property, String(value));
+        appliedVars.push(property);
     });
-    appliedThemeVars = Object.keys(themeConfig.cssVars);
+    appliedThemeVars = appliedVars;
 
     // Execute theme's onApply JavaScript if it exists
     if (themeConfig.javascript?.onApply) {

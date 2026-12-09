@@ -905,6 +905,135 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Theme generation reliability (content shapes, JS gating, cancel)', async () => {
+    const themeReply = (cssVars, extra = {}) => JSON.stringify({
+      result: { message: { content: JSON.stringify({ name: 'Reliability Theme', icon: '🧪', description: 'test', cssVars, ...extra }) } }
+    });
+    const page = await newPage(async route => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      const text = body.args?.messages?.[1]?.content || '';
+      if (text.includes('hangocean')) return new Promise(() => {}); // never responds
+      if (text.includes('arrayocean')) {
+        // OpenAI-style content parts instead of a plain string.
+        const parts = [{ type: 'text', text: JSON.stringify({ name: 'Parts Sea', cssVars: { '--bg-primary': '#eefbf5', '--accent': '#0a7a5c' } }) }];
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: { message: { content: parts } } }) });
+      }
+      if (text.includes('unwantedjs')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: themeReply(
+          { '--bg-primary': '#101418', '--accent': '#336699' },
+          { javascript: { onApply: "themeUtils.addClass('body', 'unwanted-js')", onRemove: "themeUtils.removeClass('body', 'unwanted-js')" } }) });
+      }
+      if (text.includes('badjs')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: themeReply(
+          { '--bg-primary': '#101418', '--accent': '#994422' },
+          { javascript: { onApply: 'const = broken;', onRemove: "themeUtils.removeClass('body', 'x')" } }) });
+      }
+      if (text.includes('truncated')) {
+        // finish_reason length with the JSON cut off mid-object.
+        const cut = '{"name":"Cut Theme","cssVars":{"--bg-primary":"#121212","--accent":"#445566","--text-primary":"#eeeeee"';
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: { finish_reason: 'length', message: { content: cut } } }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: themeReply({ '--accent': '#006680' }) });
+    });
+    const appliedTheme = () => page.evaluate(async () => {
+      const { themeDefinitions } = await import('./js/store.js');
+      const { state } = await import('./js/state.js');
+      const theme = themeDefinitions[state.config.theme];
+      return {
+        accent: document.documentElement.style.getPropertyValue('--accent').trim(),
+        textPrimary: document.documentElement.style.getPropertyValue('--text-primary').trim(),
+        name: theme?.name,
+        hasJs: !!theme?.javascript,
+        varCount: Object.keys(theme?.cssVars || {}).length,
+        themeId: state.config.theme
+      };
+    });
+    const generateWith = async (promptText) => {
+      await page.evaluate(() => window.openThemeGenerator());
+      await page.fill('#theme-prompt', promptText);
+      await page.click('#generate-theme-btn');
+      await page.waitForFunction(
+        () => !document.getElementById('theme-generator-modal')?.classList.contains('active'), null, { timeout: 15000 });
+    };
+    try {
+      await subtest('array content parts parse and missing vars are filled from the light base', async () => {
+        await generateWith('arrayocean');
+        const applied = await appliedTheme();
+        check(applied.accent === '#0a7a5c' && applied.name === 'Parts Sea', `array-parts theme applied (${JSON.stringify(applied)})`);
+        check(applied.textPrimary === '#0f1115' && applied.varCount > 100, 'sparse response completed from the built-in light base');
+      });
+      await subtest('truncated response with a palette anchor is salvaged', async () => {
+        await generateWith('truncated');
+        const applied = await appliedTheme();
+        check(applied.accent === '#445566' && applied.name === 'Cut Theme', `salvaged theme applied (${JSON.stringify(applied)})`);
+      });
+      await subtest('unrequested JavaScript effects are dropped', async () => {
+        check(await page.isChecked('#generate-javascript') === false, 'JS checkbox starts unchecked');
+        await generateWith('unwantedjs');
+        const applied = await appliedTheme();
+        check(applied.accent === '#336699' && !applied.hasJs, `CSS applied without unrequested JS (${JSON.stringify(applied)})`);
+      });
+      await subtest('syntactically broken generated JavaScript does not sink the theme', async () => {
+        await page.evaluate(() => window.openThemeGenerator());
+        await page.fill('#theme-prompt', 'badjs');
+        await page.check('#generate-javascript');
+        await page.click('#generate-theme-btn');
+        await page.waitForFunction(
+          () => !document.getElementById('theme-generator-modal')?.classList.contains('active'), null, { timeout: 15000 });
+        const applied = await appliedTheme();
+        check(applied.accent === '#994422' && !applied.hasJs, `theme saved without broken JS (${JSON.stringify(applied)})`);
+        await page.evaluate(() => { const cb = document.getElementById('generate-javascript'); cb.checked = false; });
+      });
+      await subtest('closing the modal cancels an in-flight generation', async () => {
+        const before = await appliedTheme();
+        await page.evaluate(() => window.openThemeGenerator());
+        await page.fill('#theme-prompt', 'hangocean');
+        await page.click('#generate-theme-btn');
+        await page.waitForFunction(() => document.getElementById('generate-theme-btn')?.disabled === true, null, { timeout: 5000 });
+        await page.evaluate(() => window.closeThemeGenerator());
+        await page.waitForFunction(() => document.getElementById('generate-theme-btn')?.disabled === false, null, { timeout: 10000 });
+        await page.waitForTimeout(500);
+        const after = await appliedTheme();
+        check(after.themeId === before.themeId && after.accent === before.accent, 'cancelled generation applies nothing and frees the button');
+      });
+      await subtest('a throwing store listener does not block other listeners or the caller', async () => {
+        const result = await page.evaluate(async () => {
+          const { subscribe, setState } = await import('./js/store.js');
+          let secondRan = false;
+          let logged = 0;
+          const originalError = console.error;
+          console.error = () => { logged++; }; // expected: the store logs the caught listener error
+          const offThrower = subscribe(() => { throw new Error('listener boom'); });
+          const offSecond = subscribe(() => { secondRan = true; });
+          let threw = false;
+          try { setState({ models: [] }); } catch { threw = true; }
+          console.error = originalError;
+          offThrower(); offSecond();
+          return { secondRan, threw, logged };
+        });
+        check(result.secondRan && !result.threw && result.logged === 1, `listener isolation (${JSON.stringify(result)})`);
+      });
+      await subtest('failed theme-selection save rolls the visible theme back', async () => {
+        const result = await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          const { state } = await import('./js/state.js');
+          const beforeTheme = state.config.theme;
+          const original = db.settings.put;
+          const originalError = console.error;
+          console.error = () => {}; // expected: the failed save is logged
+          db.settings.put = row => row.key === 'theme'
+            ? Promise.reject(new Error('write failed')) : original.call(db.settings, row);
+          try { await window.selectThemeCard('light'); } finally { db.settings.put = original; console.error = originalError; }
+          return { beforeTheme, afterTheme: state.config.theme };
+        });
+        check(result.afterTheme === result.beforeTheme && result.beforeTheme !== 'light',
+          `selection rolled back (${JSON.stringify(result)})`);
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Dialog guard, modal a11y and keyboard shortcuts', async () => {
     const page = await newPage();
     try {

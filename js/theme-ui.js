@@ -1,6 +1,8 @@
 // Theme cards UI (Appearance panel)
 import { themeDefinitions } from './store.js';
 import { els, state } from './state.js';
+import { emit } from './event-bus.js';
+import { reportStorageError } from './indexeddb-storage.js';
 
 const BUILTIN_CARDS = [
     { key: 'light', label: 'Light', icon: 'light_mode' },
@@ -91,7 +93,7 @@ export function renderThemeCards() {
 
     Object.entries(themeDefinitions).forEach(([key, theme]) => {
         if (key === 'light' || key === 'dark') return;
-        const rawName = theme.name || key;
+        const rawName = typeof theme?.name === 'string' && theme.name ? theme.name : key;
         const icon = theme.icon || leadingEmoji(rawName) || '🎨';
         const label = stripLeadingEmoji(rawName).trim() || rawName;
         container.appendChild(makeCustomCard(key, label, icon));
@@ -153,11 +155,31 @@ export function syncThemeCards() {
 
 window.selectThemeCard = async (key) => {
     if (!key || key === 'generate-custom') return;
+    if (key !== 'light' && key !== 'dark' && !themeDefinitions[key]) {
+        emit('toast:show', 'That theme is no longer available', 'error');
+        return;
+    }
+    const previous = currentTheme();
     const { setState } = await import('./store.js');
     setState((state) => ({
         config: { ...state.config, theme: key }
     }));
-    const { db } = await import('./indexeddb-storage.js');
-    await db.settings.put({ key: 'theme', value: key });
+    try {
+        const { db } = await import('./indexeddb-storage.js');
+        await db.settings.put({ key: 'theme', value: key });
+    } catch (error) {
+        // The new theme is already on screen via the subscription; roll the
+        // selection back so what the user sees matches what will load next
+        // visit, and tell them instead of failing silently.
+        setState((state) => ({
+            config: { ...state.config, theme: previous }
+        }));
+        syncThemeCards();
+        if (!reportStorageError(error)) {
+            console.error('Failed to save theme selection:', error);
+            emit('toast:show', 'Could not save theme selection', 'error');
+        }
+        return;
+    }
     syncThemeCards();
 };
