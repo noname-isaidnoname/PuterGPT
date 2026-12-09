@@ -86,3 +86,8 @@
     white-space: pre-wrap;
     line-height: 1.6;
 }
+
+.persisted-tool-use .tool-use-content {
+    padding: 8px 14px 10px;
+    font-size: 0.82rem;
+}

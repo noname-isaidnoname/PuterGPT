@@ -26,9 +26,41 @@ let activeStream = null;
  * path. Bounds-checked against `state.messages` because edits/regenerates
  * can truncate the array while a stream is in flight.
  */
-function finalizePartialResponse(aiMsgIndex, fullContent, fullReasoning, originalMessage = null) {
+// Normalise an upstream tool use ({name, input}) into the small persisted
+// shape {name, label}. Labels are display text only — always rendered via
+// textContent/escaping, never as HTML.
+function formatToolUse(toolUse) {
+    const name = typeof toolUse?.name === 'string' && toolUse.name ? toolUse.name.slice(0, 80) : 'tool';
+    const input = toolUse?.input;
+    let label = '';
+    if (typeof input === 'string') label = input;
+    else if (input && typeof input === 'object') {
+        label = [input.query, input.search_query, input.q, input.prompt, input.action?.query]
+            .find(v => typeof v === 'string' && v.trim()) || '';
+        if (!label) { try { label = JSON.stringify(input); } catch { label = ''; } }
+    }
+    return { name, label: String(label || '').replace(/\s+/g, ' ').trim().slice(0, 300) };
+}
+
+function normalizeToolUses(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of list) {
+        const formatted = formatToolUse(raw);
+        const key = `${formatted.name}:${formatted.label}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(formatted);
+    }
+    return out;
+}
+
+function finalizePartialResponse(aiMsgIndex, fullContent, fullReasoning, originalMessage = null, toolUses = null) {
+    const keptToolUses = Array.isArray(toolUses) && toolUses.length ? toolUses : null;
     if (originalMessage && aiMsgIndex !== undefined && state.messages[aiMsgIndex]) {
-        const response = { role: 'assistant', content: fullContent || '[Response not generated]', reasoning: fullReasoning };
+        const response = { role: 'assistant', content: fullContent || '[Response not generated]', reasoning: fullReasoning,
+            ...(keptToolUses && { toolUses: keptToolUses }) };
         state.messages[aiMsgIndex] = fullContent || fullReasoning
             ? addResponseVariant(originalMessage, response) : originalMessage;
         emit('messages:rerender');
@@ -41,6 +73,7 @@ function finalizePartialResponse(aiMsgIndex, fullContent, fullReasoning, origina
         if (msg && msg.role === 'assistant') {
             msg.content = finalContent;
             msg.reasoning = fullReasoning;
+            if (keptToolUses) msg.toolUses = keptToolUses;
             emit('messages:rerender');
             emit('chat:save');
         }
@@ -147,6 +180,7 @@ function createStreamContext() {
         reasoningBlock: null,
         contentWrapper: null,
         toolUseBlock: null,
+        toolUses: [],
         operationId: undefined,
         settled: false
     };
@@ -217,6 +251,10 @@ async function prepareAssistantBubble(ctx) {
 
 function handleToolUse(ctx, toolUse, operationId) {
     if (ctx.settled || state.lastOperationId !== operationId) return;
+    const formatted = formatToolUse(toolUse);
+    if (!ctx.toolUses.some(u => u.name === formatted.name && u.label === formatted.label)) {
+        ctx.toolUses.push(formatted);
+    }
     if (!ctx.toolUseBlock) {
         ctx.toolUseBlock = document.createElement('div');
         ctx.toolUseBlock.className = 'tool-use-block';
@@ -224,11 +262,9 @@ function handleToolUse(ctx, toolUse, operationId) {
         ctx.contentEl.prepend(ctx.toolUseBlock);
     }
     const toolContent = ctx.toolUseBlock.querySelector('.tool-use-content');
-    if (toolUse.name === 'web_search' && toolUse.input) {
-        toolContent.textContent = `Searching for: ${JSON.stringify(toolUse.input)}`;
-    } else {
-        toolContent.textContent = `Tool: ${toolUse.name} - ${JSON.stringify(toolUse.input)}`;
-    }
+    toolContent.textContent = ctx.toolUses
+        .map(u => u.name === 'web_search' ? `Searching for: ${u.label}` : `Tool: ${u.name} - ${u.label}`)
+        .join('\n');
 }
 
 function handlePartialUpdate(ctx, update, operationId) {
@@ -284,10 +320,14 @@ function handleComplete(ctx, final, { inputTokens, currentModel, currentToken, o
 
     const finalContent = final.accumulatedContent || ctx.fullContent;
     const finalReasoning = final.accumulatedReasoning || ctx.fullReasoning;
+    const toolUses = normalizeToolUses(
+        Array.isArray(final.accumulatedToolUses) && final.accumulatedToolUses.length
+            ? final.accumulatedToolUses : ctx.toolUses);
     const msg = state.messages[ctx.aiMsgIndex];
     if (msg && msg.role === 'assistant') {
         msg.content = finalContent;
         msg.reasoning = finalReasoning;
+        if (toolUses.length) msg.toolUses = toolUses; else delete msg.toolUses;
 
         const outputTokens = estimateTokens(finalContent);
         msg.cost = calculateMessageCost(inputTokens, outputTokens, currentModel?.costInfo);
@@ -473,12 +513,12 @@ function handleStreamError(ctx, err, { currentToken, operationId }) {
     if (typing) typing.remove();
 
     if (err.name === 'AbortError') {
-        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage);
+        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
     } else {
         // Keep any partial answer the user already paid for; otherwise drop
         // the empty placeholder entirely and say what happened.
         if (ctx.fullContent || ctx.fullReasoning || ctx.originalMessage) {
-            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage);
+            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
         } else {
             removeEmptyAssistantPlaceholder(ctx.aiMsgIndex);
             emit('messages:rerender');
@@ -503,10 +543,10 @@ function handleOuterStreamError(err, ctx) {
     if (ctx.settled) return;
     ctx.settled = true;
     if (err.name === 'AbortError') {
-        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage);
+        finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
     } else {
         if (ctx.originalMessage && ctx.aiMsgIndex !== undefined) {
-            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage);
+            finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
         } else {
             removeEmptyAssistantPlaceholder(ctx.aiMsgIndex);
             emit('messages:rerender');
@@ -535,7 +575,7 @@ export function abortAssistantResponse() {
     // Settle synchronously: keep whatever partial answer we have (or drop the
     // empty placeholder), so the UI never depends on the abort error arriving.
     ctx.settled = true;
-    finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage);
+    finalizePartialResponse(ctx.aiMsgIndex, ctx.fullContent, ctx.fullReasoning, ctx.originalMessage, ctx.toolUses);
     settleGeneration();
 
     // Show feedback to user

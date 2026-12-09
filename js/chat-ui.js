@@ -142,6 +142,29 @@ export function renderMessage(index, message, isTyping = false) {
         `;
     }
 
+    // Persisted tool use (e.g. web searches). Validate imported shapes and
+    // escape everything — labels are model/upstream-controlled text.
+    let toolUseHTML = '';
+    if (!isTyping && message.role === 'assistant' && Array.isArray(message.toolUses) && message.toolUses.length) {
+        const uses = message.toolUses
+            .filter(u => u && typeof u === 'object' && typeof u.name === 'string')
+            .map(u => ({
+                name: u.name.slice(0, 80),
+                label: typeof u.label === 'string' ? u.label.slice(0, 300) : ''
+            }))
+            .filter(u => u.label || u.name !== 'web_search');
+        if (uses.length) {
+            const allSearch = uses.every(u => u.name === 'web_search');
+            const lines = uses.map(u => escapeHtml(
+                u.name === 'web_search' ? `Searching for: ${u.label}` : `Tool: ${u.name} - ${u.label}`)).join('<br>');
+            toolUseHTML = `
+            <div class="tool-use-block persisted-tool-use">
+                <div class="tool-use-header"><span class="material-icons-outlined" style="font-size:16px">search</span> <span>${allSearch ? 'Searched the web' : 'Used tools'}</span></div>
+                <div class="tool-use-content">${lines}</div>
+            </div>`;
+        }
+    }
+
     let costHTML = '';
     if (!isTyping && message.role === 'assistant' && message.cost && message.cost.formatted) {
         const costDetails = message.cost.formatted === 'Free' 
@@ -161,7 +184,7 @@ export function renderMessage(index, message, isTyping = false) {
 
     const bodyHTML = (message.role === 'user')
         ? `<div class="user-bubble">${innerContent}</div>`
-        : `${costHTML}${reasoningHTML}<div class="rendered-content">${innerContent}</div>`;
+        : `${costHTML}${toolUseHTML}${reasoningHTML}<div class="rendered-content">${innerContent}</div>`;
     const variants = message.role === 'assistant' ? variantsOf(message) : [];
     const activeVariant = Number.isInteger(message.activeVariant) && message.activeVariant >= 0
         && message.activeVariant < variants.length ? message.activeVariant : 0;

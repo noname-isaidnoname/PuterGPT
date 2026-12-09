@@ -1467,6 +1467,8 @@ async function runEdgeCases(opts = {}) {
         return route.fulfill({ status: 200, contentType: 'application/x-ndjson',
           body: '{"type":"text","text":"A Helpful Title"}\n' });
       }
+      if (mode === 'tooluse') return route.fulfill({ status: 200, contentType: 'application/x-ndjson',
+        body: '{"type":"tool_use","name":"web_search","input":{"query":"<b>trusted?</b> puter docs"}}\n{"type":"text","text":"Search result answer"}\n' });
       if (mode === 'hang') return new Promise(() => {});
       if (mode === '401') return route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"token_auth_failed"}' });
       if (mode === 'answer-then-hang') {
@@ -1507,6 +1509,31 @@ async function runEdgeCases(opts = {}) {
         check(true, 'cost badge rendered after completion');
         await idle();
         check(await page.getAttribute('#send-btn', 'title') === 'Send message', 'send button back to send state after completion');
+      });
+      // --- Test 2b: web-search tool use persists past rerender ---
+      await subtest('web-search tool use persists on the saved message', async () => {
+        await page.evaluate(async () => {
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config,
+            modelId: 'puter:openrouter/google/gemini-2.5-flash', enableWebSearch: true } }));
+        });
+        mode = 'tooluse';
+        await sendAndSettle(page, 'Search for puter docs');
+        await page.waitForSelector('.persisted-tool-use', { timeout: 10000 });
+        const blockText = await page.locator('.persisted-tool-use').first().innerText();
+        check(blockText.includes('Searched the web'), 'persisted tool-use block rendered after completion');
+        check(blockText.includes('puter docs'), 'search query shown as label, not raw JSON');
+        const bold = await page.evaluate(() =>
+          document.querySelector('.persisted-tool-use')?.querySelector('b') || null);
+        check(bold === null, 'tool-use label is escaped text, not live HTML');
+        const savedToolUses = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          return getState().messages.at(-1)?.toolUses || null;
+        });
+        check(Array.isArray(savedToolUses) && savedToolUses[0]?.name === 'web_search'
+          && savedToolUses[0]?.label.includes('puter docs'),
+          `toolUses saved on assistant message (got ${JSON.stringify(savedToolUses)})`);
+        mode = 'fast';
       });
       // --- Test 3: stop button aborts, no stuck state ---
       await subtest('stop button aborts cleanly', async () => {

@@ -27,7 +27,7 @@ export function chatToMarkdown(chat) {
     const { title, messages, ...metadata } = chat;
     if (Object.keys(metadata).length) sections.push(`## Chat metadata\n\n${jsonBlock(metadata)}`);
     for (const message of messages) {
-        const { role, content, ...extra } = message;
+        const { role, content, toolUses, ...extra } = message;
         const heading = typeof role === 'string' && role ? role : 'Message';
         let text;
         if (typeof content === 'string') {
@@ -40,7 +40,11 @@ export function chatToMarkdown(chat) {
         } else {
             text = jsonBlock(content ?? null);
         }
-        sections.push(`## ${heading}\n\n${text}${Object.keys(extra).length ? `\n\n${jsonBlock(extra)}` : ''}`);
+        const toolLines = Array.isArray(toolUses)
+            ? toolUses.filter(u => u && typeof u.name === 'string')
+                .map(u => `- ${u.name === 'web_search' ? `Searched: ${typeof u.label === 'string' ? u.label : ''}` : `Tool ${u.name}: ${typeof u.label === 'string' ? u.label : ''}`}`)
+            : [];
+        sections.push(`## ${heading}\n\n${text}${toolLines.length ? `\n\n${toolLines.join('\n')}` : ''}${Object.keys(extra).length ? `\n\n${jsonBlock(extra)}` : ''}`);
     }
     return sections.join('\n\n') + '\n';
 }
