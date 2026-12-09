@@ -3,6 +3,7 @@ import { generateUniqueId, getMessageText, escapeHtml } from './utils.js';
 import { sanitizeHtml } from './sanitize.js';
 import { emit, on } from './event-bus.js';
 import { variantsOf } from './variants.js';
+import { readAloudSupported, isSpeakingIndex } from './read-aloud.js';
 
 // getMessageText is re-exported from utils for backward compatibility
 export { getMessageText };
@@ -224,6 +225,10 @@ export function renderMessage(index, message, isTyping = false) {
                     <button class="action-btn fork" onclick="forkChatAt(${index})" title="Fork chat from here" aria-label="Fork chat from here">
                         <span class="material-icons-outlined">call_split</span>
                     </button>
+                    ${message.role === 'assistant' && readAloudSupported() ? `
+                    <button class="action-btn read-aloud${isSpeakingIndex(index) ? ' speaking' : ''}" onclick="toggleReadAloud(${index})" title="${isSpeakingIndex(index) ? 'Stop reading aloud' : 'Read aloud'}" aria-label="${isSpeakingIndex(index) ? 'Stop reading aloud' : 'Read aloud'}">
+                        <span class="material-icons-outlined">${isSpeakingIndex(index) ? 'volume_off' : 'volume_up'}</span>
+                    </button>` : ''}
                 ` : ''}
             </div>
         </div>

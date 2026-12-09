@@ -28,7 +28,7 @@ function assertJsonSafe(value, seen = new Set()) {
     seen.delete(value);
 }
 
-function validateBackup(data) {
+export function validateBackup(data) {
     if (!isObject(data) || data.version !== 1 || !Array.isArray(data.chats)
         || !Array.isArray(data.themes) || !isObject(data.settings)
         || (data.tokens !== undefined && !Array.isArray(data.tokens))) {

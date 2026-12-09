@@ -1837,6 +1837,94 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Read aloud and single-theme share', async () => {
+    const page = await newPage(async route => route.fulfill({
+      status: 200, contentType: 'application/x-ndjson',
+      body: '{"type":"text","text":"Hello **world** from TTS"}\n'
+    }), () => {
+      // Native speechSynthesis/SpeechSynthesisUtterance are replaceable-only
+      // globals in Chromium, so patch the object's methods instead of
+      // assigning whole new globals (assignments are silently ignored).
+      window.__spoken = undefined;
+      const synth = window.speechSynthesis;
+      if (synth) {
+        synth.speak = u => { window.__spoken = (u && u.text) || String(u); };
+        synth.cancel = () => { window.__spoken = null; };
+      }
+    });
+    try {
+      await subtest('TTS speaks stripped text and toggles off; theme import validates, confirms, never activates', async () => {
+        await seedToken(page);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.settings.put({ key: 'auto_name_chats', value: false });
+        });
+        await sendAndSettle(page, 'greet me');
+        await page.waitForSelector('.action-btn.read-aloud', { timeout: 10000 });
+        check(true, 'read-aloud button rendered when speechSynthesis exists');
+        const probe = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          return { roles: getState().messages.map(m => m.role),
+            toggleType: typeof window.toggleReadAloud };
+        });
+        check(probe.toggleType === 'function' && probe.roles.join(',') === 'user,assistant',
+          `toggle ready (roles=${probe.roles.join(',')})`);
+        await page.evaluate(() =>
+          document.querySelector('.action-btn.read-aloud').click());
+        await page.waitForTimeout(500);
+        const spoken = await page.evaluate(() => ({
+          text: window.__spoken,
+          toggleType: typeof window.toggleReadAloud,
+          hasUtterance: typeof window.SpeechSynthesisUtterance,
+          hasSynth: typeof window.speechSynthesis
+        })).then(s => { check(s.toggleType === 'function' && s.hasUtterance === 'function',
+          `tts globals present (toggle=${s.toggleType}, utterance=${s.hasUtterance}, synth=${s.hasSynth})`);
+          return s.text; });
+        check(spoken.includes('Hello world from TTS') && !spoken.includes('**'),
+          `spoken text is markdown-stripped (got "${spoken}")`);
+        await page.evaluate(() =>
+          document.querySelector('.action-btn.read-aloud').click());
+        await page.waitForFunction(() => window.__spoken === null, null, { timeout: 5000 });
+        check(true, 'second click stops speech');
+
+        const themeBefore = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          const pending = (await import('./js/theme-share.js')).importThemeFromJson({
+            value: { name: '<b>Imported</b> Theme', cssVars: { '--bg-primary': '#123456' },
+              javascript: { onApply: '', onRemove: '' } }
+          });
+          window.__themeImport = pending;
+          return getState().config.theme;
+        });
+        await page.waitForSelector('#confirm-btn', { timeout: 10000 });
+        const modalText = await page.locator('.modal').last().innerText();
+        check(modalText.includes('JavaScript effects'), 'import confirm warns about theme JS');
+        await page.click('#confirm-btn');
+        const imported = await page.evaluate(async () => {
+          const id = await window.__themeImport;
+          const { getState, themeDefinitions } = await import('./js/store.js');
+          return { id, themeNow: getState().config.theme,
+            registered: !!themeDefinitions[id],
+            card: !!document.querySelector(`[data-theme-card="${id}"]`) };
+        });
+        check(imported.id && imported.id.startsWith('custom-'), `fresh id minted (${imported.id})`);
+        check(imported.registered && imported.card, 'imported theme registered and card rendered');
+        check(imported.themeNow === themeBefore, 'imported theme was NOT auto-activated');
+        const invalid = await page.evaluate(async () => {
+          try {
+            await (await import('./js/theme-share.js')).importThemeFromJson({
+              value: { name: 'Bad', cssVars: { '--x': 42 } }
+            });
+            return 'no-throw';
+          } catch (e) { return String(e.message || e); }
+        });
+        check(invalid.includes('Invalid theme'), `non-string css var rejected (${invalid})`);
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Text file attachments', async () => {
     const bodies = [];
     const page = await newPage(async route => {

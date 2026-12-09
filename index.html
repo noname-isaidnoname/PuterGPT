@@ -596,6 +596,12 @@
                             <!-- Theme cards (Light / Dark / custom + Generate) rendered by js/theme-ui.js -->
                         </div>
                         <button class="btn danger" onclick="deleteCustomTheme()" id="delete-theme-btn" style="display:none; margin-top: 12px;">Delete Current Theme</button>
+                        <div style="margin-top: 16px; display:flex; gap:10px; flex-wrap:wrap">
+                            <button class="btn" type="button" onclick="exportCurrentTheme()">Export current theme</button>
+                            <button class="btn" type="button" onclick="document.getElementById('theme-import-input').click()">Import theme</button>
+                        </div>
+                        <input type="file" id="theme-import-input" accept=".json,application/json" hidden>
+                        <p style="font-size:0.8rem; color: var(--text-secondary); margin-top:8px;">Imported themes are added but not applied. Only import themes from sources you trust — custom themes can contain JavaScript effects.</p>
                     </section>
 
                 </div>

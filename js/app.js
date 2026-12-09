@@ -23,6 +23,7 @@ import { initializeContextBudget } from './context-budget.js';
 import { initializeChatSystemPrompt } from './chat-system-prompt.js';
 import { initializeDrafts } from './drafts.js';
 import { initializeSnippets } from './snippets.js';
+import { initializeThemeShare } from './theme-share.js';
 import { installDialogGuard } from './modal-helper.js';
 import { loadCustomThemes } from './theme-generator.js';
 import { emit } from './event-bus.js';
@@ -42,6 +43,7 @@ async function bootstrap() {
     initializeChatSystemPrompt();
     initializeDrafts();
     await initializeSnippets();
+    initializeThemeShare();
     // Perform migration if needed
     await migrateFromLocalStorage();
     await bootstrapThemes();
