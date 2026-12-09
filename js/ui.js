@@ -287,6 +287,7 @@ window.newChat = () => {
         currentChatId: null,
         pendingChatData: null,
         generationParams: normalizeGenerationParams(null),
+        systemPromptOverride: null,
         attachedImages: []
     });
     els.chatContainer.innerHTML = '';

@@ -4,6 +4,7 @@ import { tokenManager } from './token-manager.js';
 import { normalizeGenerationParams } from './generation-params.js';
 import { createModal } from './modal-helper.js';
 import { emit } from './event-bus.js';
+import { effectiveSystemPrompt } from './chat-system-prompt.js';
 
 let openComparison = null;
 
@@ -119,7 +120,7 @@ export function openModelComparison() {
             emit('toast:show', 'Add an API token in Settings before comparing models.', 'error');
             return;
         }
-        const systemPrompt = state.config.systemPrompt;
+        const systemPrompt = effectiveSystemPrompt();
         const params = normalizeGenerationParams(state.generationParams);
         const modelIds = columns.map(column => column.select.value);
         const runs = columns.map(column => {

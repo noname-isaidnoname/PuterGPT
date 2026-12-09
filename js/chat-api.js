@@ -11,6 +11,7 @@ import { db, reportStorageError } from './indexeddb-storage.js';
 import { normalizeGenerationParams } from './generation-params.js';
 import { addResponseVariant } from './variants.js';
 import { isContextTrimEnabled, trimPayloadToLimit } from './context-budget.js';
+import { effectiveSystemPrompt } from './chat-system-prompt.js';
 
 /**
  * Generation is tracked explicitly in the store as `state.isGenerating`
@@ -200,7 +201,7 @@ function buildRequestPayload(currentModel, regenerating = false) {
     const enableWebSearch = modelSupportsSearch && state.config.enableWebSearch;
 
     let messagesPayload = [
-        { role: 'system', content: state.config.systemPrompt },
+        { role: 'system', content: effectiveSystemPrompt() },
         ...conversation.map(({ variants, activeVariant, ...message }) => message)
     ];
     let omittedForContext = 0;

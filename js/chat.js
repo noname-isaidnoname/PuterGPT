@@ -6,6 +6,7 @@ import { abortAssistantResponse } from './chat-api.js';
 import { setState } from './store.js';
 import { emit, on } from './event-bus.js';
 import './chat-edit.js'; // Registers global edit functions
+import { effectiveSystemPrompt } from './chat-system-prompt.js';
 
 // Chat Logic & Rendering
 window.showChatContextMenu = showChatContextMenu;
@@ -110,7 +111,7 @@ async function processUserTurn(text) {
         // Snapshot the system prompt that will be used for the AI's response
         // to this turn. Consumers of the exported JSON can use this to
         // understand which prompt influenced each assistant response.
-        systemPrompt: state.config.systemPrompt
+        systemPrompt: effectiveSystemPrompt()
     };
     
     setState((state) => ({

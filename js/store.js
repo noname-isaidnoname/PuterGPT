@@ -274,6 +274,7 @@ const useAppStore = createStore((set, get) => ({
   currentChatId: null,
   pendingChatData: null,
   generationParams: { temperature: null, maxTokens: null },
+  systemPromptOverride: null,
   variantsEnabled: false,
   attachedImages: [], // Array of { file, dataUrl, name } objects
   
@@ -330,19 +331,21 @@ const useAppStore = createStore((set, get) => ({
   updateOriginalSettings: (settings) => set({ originalSettings: settings }),
   
   // Reset chat state for new chat
-  newChat: () => set({ 
-    currentChatId: null, 
+  newChat: () => set({
+    currentChatId: null,
     pendingChatData: null,
     generationParams: { temperature: null, maxTokens: null },
-    messages: [], 
-    attachedImages: [] 
+    systemPromptOverride: null,
+    messages: [],
+    attachedImages: []
   }),
-  
+
   // Load chat data
   loadChat: (chatData) => set({
     currentChatId: chatData.id,
     pendingChatData: null,
     generationParams: chatData.generationParams || { temperature: null, maxTokens: null },
+    systemPromptOverride: typeof chatData.systemPromptOverride === 'string' ? chatData.systemPromptOverride : null,
     messages: chatData.messages,
     attachedImages: []
   })

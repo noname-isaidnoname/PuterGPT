@@ -1,5 +1,5 @@
 // Bump this version whenever any cached application or CDN asset changes.
-const CACHE_NAME = 'putergpt-shell-v14';
+const CACHE_NAME = 'putergpt-shell-v15';
 const APP_SHELL = [
     './', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png',
     './css/base.css', './css/sidebar.css', './css/chat.css', './css/message-actions.css',
@@ -7,7 +7,7 @@ const APP_SHELL = [
     './css/settings.css', './css/reasoning.css', './css/responsive.css', './css/animations.css',
     './css/token-management.css', './css/search.css', './css/compare.css', './css/print.css', './css/theme-editor.css',
     './js/app.js', './js/backup.js', './js/chat-api.js', './js/chat-edit.js', './js/chat-ui.js',
-    './js/chat.js', './js/code-runner.js', './js/compare.js', './js/compression.js', './js/context-budget.js', './js/data-stats.js',
+    './js/chat.js', './js/chat-system-prompt.js', './js/code-runner.js', './js/compare.js', './js/compression.js', './js/context-budget.js', './js/data-stats.js',
     './js/event-bus.js', './js/export.js', './js/generation-params.js', './js/image-utils.js',
     './js/indexeddb-storage.js', './js/modal-helper.js', './js/models.js', './js/pwa.js', './js/sanitize.js',
     './js/search-ui.js', './js/search.js', './js/shortcuts.js', './js/state.js', './js/storage.js', './js/store.js',

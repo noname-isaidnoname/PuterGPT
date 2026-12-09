@@ -3,6 +3,7 @@ import { getMessageText } from './utils.js';
 import { setState } from './store.js';
 import { emit } from './event-bus.js';
 import { editActiveVariant } from './variants.js';
+import { effectiveSystemPrompt } from './chat-system-prompt.js';
 
 window.enterEditMode = function(index) {
     if (state.isGenerating) {
@@ -77,7 +78,7 @@ function commitMessageEdit(index, newContent, { truncate = false } = {}) {
         // don't change the prompt that originally produced the response,
         // so we leave that snapshot untouched.
         if (truncate && newMessages[index].role === 'user') {
-            updatedMessage.systemPrompt = state.config.systemPrompt;
+            updatedMessage.systemPrompt = effectiveSystemPrompt();
         }
         newMessages[index] = updatedMessage;
         return { messages: truncate ? newMessages.slice(0, index + 1) : newMessages };

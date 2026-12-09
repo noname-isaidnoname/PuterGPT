@@ -5,6 +5,7 @@ import { db, reportStorageError } from './indexeddb-storage.js';
 import { setState, subscribe } from './store.js';
 import { abortAssistantResponse } from './chat-api.js';
 import { normalizeGenerationParams } from './generation-params.js';
+import { normalizeSystemPromptOverride } from './chat-system-prompt.js';
 
 // Set up reactive subscription to update chat list when current chat changes
 subscribe((newState, prevState) => {
@@ -67,6 +68,7 @@ async function saveChatToStorage() {
         title,
         messages: structuredClone(state.messages),
         generationParams: normalizeGenerationParams(state.generationParams),
+        systemPromptOverride: normalizeSystemPromptOverride(state.systemPromptOverride),
         lastModified: Date.now(),
         systemPrompt: initialSystemPrompt
     };
@@ -184,6 +186,7 @@ window.loadChat = async function(id) {
             currentChatId: chat.id,
             pendingChatData: null,
             generationParams: normalizeGenerationParams(chat.generationParams),
+            systemPromptOverride: normalizeSystemPromptOverride(chat.systemPromptOverride),
             messages: chat.messages,
             attachedImages: []
         });
@@ -336,6 +339,7 @@ on('chat:new-requested', () => {
         currentChatId: null,
         pendingChatData: null,
         generationParams: normalizeGenerationParams(null),
+        systemPromptOverride: null,
         attachedImages: []
     });
     els.chatContainer.innerHTML = '';

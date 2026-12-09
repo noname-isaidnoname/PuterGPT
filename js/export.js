@@ -6,6 +6,7 @@ import { downloadJsonFile } from './modal-helper.js';
 import { emit, on } from './event-bus.js';
 import { abortAssistantResponse } from './chat-api.js';
 import { normalizeGenerationParams } from './generation-params.js';
+import { normalizeSystemPromptOverride } from './chat-system-prompt.js';
 
 // Wire up listeners for the context-menu actions emitted from ui.js
 on('chat:export-json', (chatId) => exportChatAsJson(chatId));
@@ -96,6 +97,7 @@ async function exportChatAsJson(chatId) {
             // message in `messages` below.
             systemPrompt: typeof chat.systemPrompt === 'string' ? chat.systemPrompt : '',
             generationParams: normalizeGenerationParams(chat.generationParams),
+            systemPromptOverride: normalizeSystemPromptOverride(chat.systemPromptOverride),
             ...(Array.isArray(chat.tags) && chat.tags.length ? { tags: chat.tags.filter(t => typeof t === 'string') } : {}),
             ...(chat.archived === true ? { archived: true } : {}),
             messages: chat.messages
@@ -128,6 +130,7 @@ async function shareChat(chatId) {
         const shareUrl = generateShareUrl({
             title: chat.title,
             messages: chat.messages,
+            systemPromptOverride: normalizeSystemPromptOverride(chat.systemPromptOverride),
             sharedAt: new Date().toISOString()
         });
 
@@ -191,6 +194,7 @@ export async function loadSharedChat() {
                 title: sharedData.title || 'Shared Chat',
                 messages: sharedData.messages,
                 lastModified: Date.now(),
+                systemPromptOverride: normalizeSystemPromptOverride(sharedData.systemPromptOverride),
                 ...(sharedData.sharedAt !== undefined && { sharedAt: sharedData.sharedAt }),
                 importedAt: new Date().toISOString()
             };
@@ -199,6 +203,7 @@ export async function loadSharedChat() {
                 currentChatId: newChatId,
                 pendingChatData: chatData,
                 generationParams: normalizeGenerationParams(null),
+                systemPromptOverride: normalizeSystemPromptOverride(sharedData.systemPromptOverride),
                 messages: sharedData.messages,
                 attachedImages: []
             });
@@ -251,6 +256,7 @@ export async function importChatFromJson(jsonData) {
             // It is NOT used as the active system prompt going forward.
             systemPrompt: typeof jsonData.systemPrompt === 'string' ? jsonData.systemPrompt : '',
             generationParams: normalizeGenerationParams(jsonData.generationParams),
+            systemPromptOverride: normalizeSystemPromptOverride(jsonData.systemPromptOverride),
             ...(Array.isArray(jsonData.tags) ? { tags: jsonData.tags.filter(t => typeof t === 'string') } : {}),
             ...(jsonData.archived === true ? { archived: true } : {})
         };
@@ -259,6 +265,7 @@ export async function importChatFromJson(jsonData) {
             currentChatId: newChatId,
             pendingChatData: chatData,
             generationParams: normalizeGenerationParams(jsonData.generationParams),
+            systemPromptOverride: normalizeSystemPromptOverride(jsonData.systemPromptOverride),
             messages: jsonData.messages,
             attachedImages: []
         });

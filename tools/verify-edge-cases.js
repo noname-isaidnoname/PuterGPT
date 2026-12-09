@@ -1837,6 +1837,60 @@ async function runEdgeCases(opts = {}) {
     }
   });
 
+  scenario('Per-chat system prompt override', async () => {
+    const bodies = [];
+    const page = await newPage(async route => {
+      const body = route.request().postDataJSON();
+      if (!body?.args?.messages?.[0]?.content?.includes('at most six words')) bodies.push(body);
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: NDJSON_ANSWER_A });
+    });
+    try {
+      await subtest('override drives payload and snapshot; clearing falls back to global', async () => {
+        await seedToken(page);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          await db.settings.put({ key: 'auto_name_chats', value: false });
+          await db.chats.put({ id: 'prompt-chat', title: 'Prompt chat', lastModified: 9,
+            systemPromptOverride: 'OVERRIDE-PROMPT', messages: [{ role: 'user', content: 'earlier' }] });
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, systemPrompt: 'GLOBAL-PROMPT' } }));
+          await window.loadChat('prompt-chat');
+        });
+        await sendAndSettle(page, 'hello override');
+        check(bodies.at(-1)?.args?.messages?.[0]?.content === 'OVERRIDE-PROMPT',
+          `request uses per-chat prompt (got ${bodies.at(-1)?.args?.messages?.[0]?.content})`);
+        const snap = await page.evaluate(async () => {
+          const { getState } = await import('./js/store.js');
+          return getState().messages.at(-2)?.systemPrompt;
+        });
+        check(snap === 'OVERRIDE-PROMPT', `user snapshot stores effective prompt (got ${snap})`);
+        await page.evaluate(async () => {
+          const { db } = await import('./js/indexeddb-storage.js');
+          const saved = await db.chats.get('prompt-chat');
+          const { setState } = await import('./js/store.js');
+          setState({ systemPromptOverride: null });
+          return saved.systemPromptOverride;
+        }).then(saved => check(saved === 'OVERRIDE-PROMPT', `override persisted on chat record (got ${saved})`));
+        await page.evaluate(async () => {
+          const { setState } = await import('./js/store.js');
+          setState(s => ({ config: { ...s.config, systemPrompt: 'GLOBAL-PROMPT' } }));
+        });
+        await sendAndSettle(page, 'hello global');
+        check(bodies.at(-1)?.args?.messages?.[0]?.content === 'GLOBAL-PROMPT',
+          'clearing override falls back to the global prompt');
+        const backupHas = await page.evaluate(async () => {
+          const { createBackup } = await import('./js/backup.js');
+          const parsed = JSON.parse(await createBackup(false));
+          return parsed.chats.find(c => c.id === 'prompt-chat');
+        });
+        check(backupHas && backupHas.systemPromptOverride === null,
+          'backup carries the (cleared) override field without dropping the chat');
+      });
+    } finally {
+      await page.close();
+    }
+  });
+
   scenario('Fork and duplicate chats', async () => {
     const page = await newPage();
     try {

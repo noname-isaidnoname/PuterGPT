@@ -3,6 +3,7 @@ import { db } from './indexeddb-storage.js';
 import { subscribe } from './store.js';
 import { estimateTokens } from './models.js';
 import { getMessageText } from './utils.js';
+import { effectiveSystemPrompt } from './chat-system-prompt.js';
 
 // Context-budget awareness. Model context limits come from the live
 // models/details payload (`maxInputTokens`/`context`, parsed in models.js);
@@ -38,7 +39,7 @@ export function trimPayloadToLimit(payload, limit) {
 function contextBudgetText() {
     const model = state.models.find(m => m.id === state.config.modelId);
     const payload = [
-        { role: 'system', content: state.config.systemPrompt || '' },
+        { role: 'system', content: effectiveSystemPrompt() },
         ...state.messages
     ];
     const estimate = estimatePayloadTokens(payload);
@@ -93,6 +94,7 @@ export function initializeContextBudget() {
         if (next.messages !== prev.messages || next.models !== prev.models
             || next.config?.modelId !== prev.config?.modelId
             || next.config?.systemPrompt !== prev.config?.systemPrompt
+            || next.systemPromptOverride !== prev.systemPromptOverride
             || next.generationParams !== prev.generationParams) {
             updateContextBudgetDisplay();
         }

@@ -4,6 +4,7 @@ import { emit } from './event-bus.js';
 import { generateUniqueId } from './utils.js';
 import { abortAssistantResponse } from './chat-api.js';
 import { state } from './state.js';
+import { normalizeSystemPromptOverride } from './chat-system-prompt.js';
 import { getMessageText } from './utils.js';
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -130,6 +131,8 @@ export async function createBackup(includeTokens = false) {
                 title: pending?.title || existing?.title || (text ? text.substring(0, 25) + (text.length > 25 ? '...' : '') : 'New Chat'),
                 lastModified: Date.now(), messages: state.messages,
                 generationParams: state.generationParams,
+                systemPromptOverride: normalizeSystemPromptOverride(
+                    pending?.systemPromptOverride ?? existing?.systemPromptOverride ?? state.systemPromptOverride),
                 systemPrompt: pending?.systemPrompt ?? existing?.systemPrompt ?? firstUser?.systemPrompt ?? state.config.systemPrompt };
             if (index < 0) chats.push(current);
             else chats[index] = current;
