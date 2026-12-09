@@ -65,3 +65,26 @@
 .action-btn.read-aloud.speaking {
     color: var(--accent);
 }
+
+/* Continue: the one primary action in the footer, so it reads as a labelled
+   accent pill instead of another muted icon button. */
+.msg-footer .action-btn.continue {
+    width: auto;
+    height: 26px;
+    padding: 0 10px 0 6px;
+    gap: 3px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-pill);
+    color: var(--accent);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.msg-footer .action-btn.continue:hover {
+    background: var(--hover-light);
+    color: var(--accent);
+}
+
+.msg-footer .action-btn.continue .continue-label {
+    line-height: 1;
+}

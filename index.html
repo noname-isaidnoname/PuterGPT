@@ -432,7 +432,7 @@
 
                         <div class="select-group">
                             <label for="model-select">AI Model</label>
-                            <div style="display:flex; gap:5px; margin-bottom:5px;">
+                            <div style="display:flex; flex-wrap:wrap; gap:5px 8px; align-items:center; margin-bottom:5px;">
                                 <button class="btn" style="font-size:0.7rem; padding:4px; width:auto;" onclick="refreshModels()" title="Fetch Models">
                                     <span class="material-icons-outlined" style="font-size:14px">refresh</span> Refresh
                                 </button>
@@ -448,7 +448,7 @@
                                 <label style="display:flex; align-items:center; gap:5px; cursor:pointer; font-size:0.75rem; white-space:nowrap;" title="Only models flagged as reasoning models">
                                     <input type="checkbox" id="reasoning-only-filter"> Reasoning
                                 </label>
-                                <input type="text" id="model-search" placeholder="Search models..." style="font-size:0.8rem; padding:4px;">
+                                <input type="text" id="model-search" placeholder="Search models..." style="font-size:0.8rem; padding:4px; flex:1 1 140px; min-width:0;">
                             </div>
                             <div style="display:flex; gap:5px; align-items:center;">
                                 <select id="model-select" style="flex:1;"></select>
